@@ -1,0 +1,837 @@
+import os
+import re
+import secrets
+import uuid
+from datetime import date, datetime, timedelta
+from functools import wraps
+from urllib.parse import quote
+
+from dotenv import load_dotenv
+from flask import (
+    Flask,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from flask_wtf.csrf import CSRFProtect
+from supabase import Client, create_client
+
+load_dotenv()
+
+
+def _create_app() -> Flask:
+    app = Flask(__name__, template_folder="templates")
+
+    secret_key = os.getenv("FLASK_SECRET_KEY") or os.getenv("SECRET_KEY")
+    if not secret_key:
+        secret_key = secrets.token_hex(32)
+    app.config["SECRET_KEY"] = secret_key
+    app.config["WTF_CSRF_TIME_LIMIT"] = 3600
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    if os.getenv("FLASK_ENV") == "production" or os.getenv("VERCEL") == "1":
+        app.config["SESSION_COOKIE_SECURE"] = True
+
+    csrf = CSRFProtect()
+    csrf.init_app(app)
+
+    supabase_url = (os.getenv("SUPABASE_URL") or "").strip()
+    supabase_anon_key = (os.getenv("SUPABASE_ANON_KEY") or "").strip()
+    supabase_service_key = (
+        os.getenv("SUPABASE_SERVICE_ROLE_KEY") or supabase_anon_key
+    ).strip()
+    payment_bucket = (os.getenv("SUPABASE_PAYMENT_BUCKET") or "payment-proofs").strip()
+    owner_wa_default = re.sub(r"\D", "", os.getenv("OWNER_WA_NUMBER") or "6281234567890")
+
+    def get_admin_client() -> Client:
+        if not supabase_url or not supabase_service_key:
+            raise RuntimeError("SUPABASE_URL atau SUPABASE_SERVICE_ROLE_KEY belum diatur.")
+        return create_client(supabase_url, supabase_service_key)
+
+    def get_auth_client() -> Client:
+        if not supabase_url or not supabase_anon_key:
+            raise RuntimeError("SUPABASE_URL atau SUPABASE_ANON_KEY belum diatur.")
+        return create_client(supabase_url, supabase_anon_key)
+
+    def normalize_wa(phone: str | None) -> str:
+        digits = re.sub(r"\D", "", phone or "")
+        if not digits:
+            return owner_wa_default
+        if digits.startswith("0"):
+            return "62" + digits[1:]
+        return digits
+
+    def build_wa_link(phone: str | None, text: str) -> str:
+        target = normalize_wa(phone)
+        return f"https://wa.me/{target}?text={quote(text)}"
+
+    def current_user() -> dict | None:
+        user = session.get("user")
+        if not isinstance(user, dict) or not user.get("role"):
+            return None
+        return user
+
+    def role_required(expected_role: str):
+        def decorator(fn):
+            @wraps(fn)
+            def wrapper(*args, **kwargs):
+                user = current_user()
+                if not user:
+                    login_ep = "login_tenant" if expected_role == "tenant" else "login_owner"
+                    flash("Silakan login terlebih dahulu.", "error")
+                    return redirect(url_for(login_ep))
+                if user.get("role") != expected_role:
+                    flash("Akses tidak diizinkan untuk peran ini.", "error")
+                    if user.get("role") == "tenant":
+                        return redirect(url_for("tenant_dashboard"))
+                    return redirect(url_for("owner_dashboard"))
+                return fn(*args, **kwargs)
+
+            return wrapper
+
+        return decorator
+
+    @app.context_processor
+    def inject_nav_counts():
+        user = current_user()
+        if not user or user.get("role") != "owner":
+            return {"open_complaints_count": 0, "due_count": 0}
+        try:
+            db = get_admin_client()
+            complaints = (
+                db.table("complaints")
+                .select("id")
+                .eq("status", "open")
+                .execute()
+                .data
+                or []
+            )
+            invoices = (
+                db.table("invoices")
+                .select("id")
+                .in_("status", ["unpaid", "pending", "overdue"])
+                .execute()
+                .data
+                or []
+            )
+            return {
+                "open_complaints_count": len(complaints),
+                "due_count": len(invoices),
+            }
+        except Exception:
+            return {"open_complaints_count": 0, "due_count": 0}
+
+    def fetch_owner_phone(db: Client) -> str:
+        try:
+            rows = db.table("owners").select("phone").limit(1).execute().data or []
+            if rows and rows[0].get("phone"):
+                return normalize_wa(rows[0]["phone"])
+        except Exception:
+            pass
+        return owner_wa_default
+
+    def hydrate_tenancies(db: Client, tenancies: list[dict]) -> list[dict]:
+        tenant_ids = [t["tenant_id"] for t in tenancies if t.get("tenant_id")]
+        room_ids = [t["room_id"] for t in tenancies if t.get("room_id")]
+
+        tenants_map = {}
+        if tenant_ids:
+            t_rows = (
+                db.table("tenants")
+                .select("id, full_name, email, phone, status")
+                .in_("id", tenant_ids)
+                .execute()
+                .data
+                or []
+            )
+            tenants_map = {r["id"]: r for r in t_rows}
+
+        rooms_map = {}
+        if room_ids:
+            r_rows = (
+                db.table("rooms")
+                .select("id, name, category, price, status, notes")
+                .in_("id", room_ids)
+                .execute()
+                .data
+                or []
+            )
+            rooms_map = {r["id"]: r for r in r_rows}
+
+        hydrated = []
+        for t in tenancies:
+            item = dict(t)
+            item["tenants"] = tenants_map.get(t.get("tenant_id")) or {}
+            item["rooms"] = rooms_map.get(t.get("room_id")) or {}
+            hydrated.append(item)
+        return hydrated
+
+    # ---------------- AUTH ----------------
+
+    @app.route("/")
+    def index():
+        user = current_user()
+        if not user:
+            return redirect(url_for("login_owner"))
+        if user.get("role") == "tenant":
+            return redirect(url_for("tenant_dashboard"))
+        return redirect(url_for("owner_dashboard"))
+
+    def _handle_login(expected_role: str):
+        if request.method == "POST":
+            email = (request.form.get("email") or "").strip().lower()
+            password = request.form.get("password") or ""
+
+            if not email or not password:
+                flash("Email dan password wajib diisi.", "error")
+                return render_template(
+                    "login.html",
+                    login_role=expected_role,
+                    title="Login Pemilik Kost" if expected_role == "owner" else "Login Penghuni Kost",
+                )
+
+            try:
+                auth_client = get_auth_client()
+                auth_res = auth_client.auth.sign_in_with_password(
+                    {"email": email, "password": password}
+                )
+                auth_user = getattr(auth_res, "user", None)
+                if not auth_user:
+                    flash("Login gagal. Periksa email dan password.", "error")
+                    return render_template(
+                        "login.html",
+                        login_role=expected_role,
+                        title="Login Pemilik Kost" if expected_role == "owner" else "Login Penghuni Kost",
+                    )
+
+                db = get_admin_client()
+                if expected_role == "owner":
+                    owner_rows = (
+                        db.table("owners")
+                        .select("id, email, full_name, phone")
+                        .eq("id", auth_user.id)
+                        .limit(1)
+                        .execute()
+                        .data
+                        or []
+                    )
+                    if not owner_rows:
+                        flash("Akun ini bukan pemilik kost.", "error")
+                        return redirect(url_for("login_owner"))
+
+                    owner = owner_rows[0]
+                    session.clear()
+                    session["user"] = {
+                        "id": owner["id"],
+                        "role": "owner",
+                        "name": owner.get("full_name") or email,
+                        "email": owner.get("email") or email,
+                    }
+                    return redirect(url_for("owner_dashboard"))
+
+                tenant_rows = (
+                    db.table("tenants")
+                    .select("id, auth_user_id, email, full_name, phone, status")
+                    .eq("auth_user_id", auth_user.id)
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                if not tenant_rows:
+                    flash("Akun ini bukan penghuni kost aktif.", "error")
+                    return redirect(url_for("login_tenant"))
+
+                tenant = tenant_rows[0]
+                session.clear()
+                session["user"] = {
+                    "id": auth_user.id,
+                    "tenant_id": tenant["id"],
+                    "role": "tenant",
+                    "name": tenant.get("full_name") or email,
+                    "email": tenant.get("email") or email,
+                }
+                return redirect(url_for("tenant_dashboard"))
+            except Exception as exc:
+                flash(f"Gagal login: {exc}", "error")
+
+        return render_template(
+            "login.html",
+            login_role=expected_role,
+            title="Login Pemilik Kost" if expected_role == "owner" else "Login Penghuni Kost",
+        )
+
+    @app.route("/login/owner", methods=["GET", "POST"])
+    def login_owner():
+        return _handle_login("owner")
+
+    @app.route("/login/tenant", methods=["GET", "POST"])
+    def login_tenant():
+        return _handle_login("tenant")
+
+    @app.route("/logout", methods=["POST"])
+    def logout():
+        session.clear()
+        flash("Kamu sudah keluar.", "success")
+        return redirect(url_for("login_owner"))
+
+    # ---------------- OWNER ROUTES ----------------
+
+    @app.route("/owner/dashboard")
+    @role_required("owner")
+    def owner_dashboard():
+        db = get_admin_client()
+        rooms = db.table("rooms").select("*").order("name").execute().data or []
+        active_tenancies = (
+            db.table("tenancies")
+            .select("*")
+            .eq("status", "active")
+            .execute()
+            .data
+            or []
+        )
+        active_tenancies = hydrate_tenancies(db, active_tenancies)
+
+        active_by_room = {t["room_id"]: t for t in active_tenancies if t.get("room_id")}
+        occupied_count = 0
+        available_count = 0
+
+        for r in rooms:
+            t = active_by_room.get(r["id"])
+            r["is_occupied_live"] = bool(t)
+            r["tenant_name"] = (t.get("tenants") or {}).get("full_name") if t else None
+            if r["is_occupied_live"] or r.get("status") == "occupied":
+                occupied_count += 1
+            elif r.get("status") == "available":
+                available_count += 1
+
+        paid_invoices = (
+            db.table("invoices")
+            .select("amount")
+            .eq("status", "paid")
+            .execute()
+            .data
+            or []
+        )
+        expenses = db.table("expenses").select("amount").execute().data or []
+
+        total_income = sum(float(i.get("amount") or 0) for i in paid_invoices)
+        total_expenses = sum(float(e.get("amount") or 0) for e in expenses)
+        net_profit = total_income - total_expenses
+
+        return render_template(
+            "dashboard.html",
+            rooms=rooms,
+            occupied_count=occupied_count,
+            available_count=available_count,
+            total_income=total_income,
+            total_expenses=total_expenses,
+            net_profit=net_profit,
+        )
+
+    @app.route("/owner/rooms", methods=["GET", "POST"])
+    @role_required("owner")
+    def owner_rooms():
+        db = get_admin_client()
+        if request.method == "POST":
+            action = (request.form.get("action") or "").strip()
+            name = (request.form.get("name") or "").strip()
+            category = (request.form.get("category") or "biasa").strip()
+            status = (request.form.get("status") or "available").strip()
+            notes = (request.form.get("notes") or "").strip()
+
+            if category not in ("biasa", "eksklusif"):
+                category = "biasa"
+            if status not in ("available", "occupied", "maintenance"):
+                status = "available"
+
+            try:
+                price = float(request.form.get("price") or 0)
+                if price < 0:
+                    raise ValueError()
+            except ValueError:
+                flash("Harga kamar tidak valid.", "error")
+                return redirect(url_for("owner_rooms"))
+
+            try:
+                if action == "create":
+                    if not name:
+                        flash("Nama kamar wajib diisi.", "error")
+                        return redirect(url_for("owner_rooms"))
+                    db.table("rooms").insert(
+                        {
+                            "name": name,
+                            "category": category,
+                            "price": price,
+                            "status": status,
+                            "notes": notes or None,
+                        }
+                    ).execute()
+                    flash("Kamar baru berhasil ditambahkan.", "success")
+                elif action == "update":
+                    room_id = request.form.get("room_id")
+                    if not room_id:
+                        flash("ID kamar tidak ditemukan.", "error")
+                        return redirect(url_for("owner_rooms"))
+                    db.table("rooms").update(
+                        {
+                            "name": name,
+                            "category": category,
+                            "price": price,
+                            "status": status,
+                            "notes": notes or None,
+                        }
+                    ).eq("id", room_id).execute()
+                    flash("Data kamar berhasil diperbarui.", "success")
+            except Exception as exc:
+                flash(f"Gagal menyimpan kamar: {exc}", "error")
+            return redirect(url_for("owner_rooms"))
+
+        rooms = db.table("rooms").select("*").order("name").execute().data or []
+        return render_template("rooms.html", rooms=rooms)
+
+    @app.route("/owner/checkin", methods=["GET", "POST"])
+    @role_required("owner")
+    def owner_checkin():
+        db = get_admin_client()
+        if request.method == "POST":
+            full_name = (request.form.get("full_name") or "").strip()
+            email = (request.form.get("email") or "").strip().lower()
+            phone = (request.form.get("phone") or "").strip()
+            password = request.form.get("password") or secrets.token_urlsafe(10)
+            room_id = request.form.get("room_id")
+            end_date = request.form.get("end_date") or (
+                date.today() + timedelta(days=30)
+            ).isoformat()
+            emergency_contact = (request.form.get("emergency_contact") or "").strip()
+            payment_status = request.form.get("payment_status") or "unpaid"
+
+            if not full_name or not email or not room_id:
+                flash("Nama, email, dan kamar wajib diisi.", "error")
+                return redirect(url_for("owner_checkin"))
+
+            try:
+                room_rows = (
+                    db.table("rooms")
+                    .select("id, name, price")
+                    .eq("id", room_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                if not room_rows:
+                    flash("Kamar tidak ditemukan.", "error")
+                    return redirect(url_for("owner_checkin"))
+                room = room_rows[0]
+
+                amount_raw = request.form.get("amount")
+                amount = float(amount_raw) if amount_raw else float(room.get("price") or 0)
+                deposit = float(request.form.get("deposit") or 0)
+
+                auth_user_id = None
+                try:
+                    created = db.auth.admin.create_user(
+                        {
+                            "email": email,
+                            "password": password,
+                            "email_confirm": True,
+                            "user_metadata": {"full_name": full_name, "role": "tenant"},
+                        }
+                    )
+                    auth_user_id = getattr(getattr(created, "user", None), "id", None)
+                except Exception:
+                    existing_tenants = (
+                        db.table("tenants")
+                        .select("id, auth_user_id")
+                        .eq("email", email)
+                        .limit(1)
+                        .execute()
+                        .data
+                        or []
+                    )
+                    if existing_tenants:
+                        auth_user_id = existing_tenants[0].get("auth_user_id")
+
+                tenant_rows = (
+                    db.table("tenants")
+                    .select("id")
+                    .eq("email", email)
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                if tenant_rows:
+                    tenant_id = tenant_rows[0]["id"]
+                    db.table("tenants").update(
+                        {
+                            "full_name": full_name,
+                            "phone": phone or None,
+                            "auth_user_id": auth_user_id,
+                            "status": "active",
+                        }
+                    ).eq("id", tenant_id).execute()
+                else:
+                    inserted_tenant = (
+                        db.table("tenants")
+                        .insert(
+                            {
+                                "auth_user_id": auth_user_id,
+                                "email": email,
+                                "full_name": full_name,
+                                "phone": phone or None,
+                                "status": "active",
+                            }
+                        )
+                        .execute()
+                        .data
+                    )
+                    tenant_id = inserted_tenant[0]["id"]
+
+                inserted_tenancy = (
+                    db.table("tenancies")
+                    .insert(
+                        {
+                            "room_id": room_id,
+                            "tenant_id": tenant_id,
+                            "duration_type": "monthly",
+                            "deposit_amount": deposit,
+                            "emergency_contact": emergency_contact or None,
+                            "end_date": end_date,
+                            "status": "active",
+                        }
+                    )
+                    .execute()
+                    .data
+                )
+                tenancy_id = inserted_tenancy[0]["id"]
+
+                db.table("invoices").insert(
+                    {
+                        "tenancy_id": tenancy_id,
+                        "amount": amount,
+                        "due_date": end_date,
+                        "status": "paid" if payment_status == "paid" else "unpaid",
+                    }
+                ).execute()
+
+                db.table("rooms").update({"status": "occupied"}).eq("id", room_id).execute()
+
+                flash(
+                    f"Check-in berhasil untuk {full_name} di kamar {room['name']}. Password awal: {password}",
+                    "success",
+                )
+                return redirect(url_for("owner_tenants"))
+            except Exception as exc:
+                flash(f"Gagal proses check-in: {exc}", "error")
+                return redirect(url_for("owner_checkin"))
+
+        rooms = (
+            db.table("rooms")
+            .select("*")
+            .eq("status", "available")
+            .order("name")
+            .execute()
+            .data
+            or []
+        )
+        return render_template("checkin.html", rooms=rooms)
+
+    @app.route("/owner/tenants")
+    @role_required("owner")
+    def owner_tenants():
+        db = get_admin_client()
+        tenancies = (
+            db.table("tenancies")
+            .select("*")
+            .order("created_at", desc=True)
+            .execute()
+            .data
+            or []
+        )
+        tenancies = hydrate_tenancies(db, tenancies)
+        return render_template("tenants.html", tenancies=tenancies)
+
+    @app.route("/owner/maintenance")
+    @role_required("owner")
+    def owner_maintenance():
+        db = get_admin_client()
+        complaints = (
+            db.table("complaints")
+            .select("*")
+            .order("created_at", desc=True)
+            .execute()
+            .data
+            or []
+        )
+        return render_template("maintenance.html", complaints=complaints)
+
+    @app.route("/owner/maintenance/<complaint_id>/resolve", methods=["POST"])
+    @role_required("owner")
+    def resolve_complaint(complaint_id: str):
+        db = get_admin_client()
+        try:
+            db.table("complaints").update({"status": "resolved"}).eq(
+                "id", complaint_id
+            ).execute()
+            flash("Komplain ditandai selesai.", "success")
+        except Exception as exc:
+            flash(f"Gagal memperbarui komplain: {exc}", "error")
+        return redirect(url_for("owner_maintenance"))
+
+    @app.route("/owner/maintenance/clear-resolved", methods=["POST"])
+    @role_required("owner")
+    def clear_resolved_complaints():
+        db = get_admin_client()
+        try:
+            db.table("complaints").delete().eq("status", "resolved").execute()
+            flash("Semua komplain yang sudah selesai telah dibersihkan.", "success")
+        except Exception as exc:
+            flash(f"Gagal membersihkan komplain: {exc}", "error")
+        return redirect(url_for("owner_maintenance"))
+
+    @app.route("/owner/payments")
+    @role_required("owner")
+    def owner_payments():
+        db = get_admin_client()
+        invoices = (
+            db.table("invoices")
+            .select("*")
+            .order("due_date", desc=True)
+            .execute()
+            .data
+            or []
+        )
+        tenancy_ids = [i["tenancy_id"] for i in invoices if i.get("tenancy_id")]
+        tenancies = []
+        if tenancy_ids:
+            t_rows = (
+                db.table("tenancies")
+                .select("*")
+                .in_("id", tenancy_ids)
+                .execute()
+                .data
+                or []
+            )
+            tenancies = hydrate_tenancies(db, t_rows)
+        tenancy_map = {t["id"]: t for t in tenancies}
+
+        enriched = []
+        for inv in invoices:
+            item = dict(inv)
+            t = tenancy_map.get(inv.get("tenancy_id")) or {}
+            item["tenancies"] = t
+            tenant = t.get("tenants") or {}
+            room = t.get("rooms") or {}
+
+            proof_url = None
+            if inv.get("proof_path"):
+                try:
+                    signed = db.storage.from_(payment_bucket).create_signed_url(
+                        inv["proof_path"], 3600
+                    )
+                    proof_url = signed.get("signedURL") or signed.get("signed_url")
+                except Exception:
+                    proof_url = None
+            item["proof_url"] = proof_url
+
+            msg = (
+                f"Halo {tenant.get('full_name') or 'Penghuni'}, pengingat tagihan kamar "
+                f"{room.get('name') or '-'} sebesar Rp {float(inv.get('amount') or 0):,.0f} "
+                f"jatuh tempo {inv.get('due_date') or '-'}."
+            )
+            item["wa_link"] = build_wa_link(tenant.get("phone"), msg)
+            enriched.append(item)
+
+        return render_template("payments.html", invoices=enriched)
+
+    @app.route("/owner/payments/<invoice_id>/verify", methods=["POST"])
+    @role_required("owner")
+    def verify_invoice(invoice_id: str):
+        db = get_admin_client()
+        try:
+            db.table("invoices").update({"status": "paid"}).eq("id", invoice_id).execute()
+            flash("Pembayaran berhasil diverifikasi (Lunas).", "success")
+        except Exception as exc:
+            flash(f"Gagal memverifikasi tagihan: {exc}", "error")
+        return redirect(url_for("owner_payments"))
+
+    # ---------------- TENANT ROUTES ----------------
+
+    def _get_tenant_tenancy(db: Client, tenant_id: str) -> dict | None:
+        rows = (
+            db.table("tenancies")
+            .select("*")
+            .eq("tenant_id", tenant_id)
+            .eq("status", "active")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not rows:
+            return None
+        return hydrate_tenancies(db, rows)[0]
+
+    @app.route("/tenant/dashboard")
+    @role_required("tenant")
+    def tenant_dashboard():
+        db = get_admin_client()
+        user = current_user()
+        tenancy = _get_tenant_tenancy(db, user.get("tenant_id", ""))
+        available_rooms = (
+            db.table("rooms")
+            .select("id, name, category, price")
+            .eq("status", "available")
+            .execute()
+            .data
+            or []
+        )
+        invoices = []
+        if tenancy:
+            invoices = (
+                db.table("invoices")
+                .select("*")
+                .eq("tenancy_id", tenancy["id"])
+                .order("due_date", desc=True)
+                .execute()
+                .data
+                or []
+            )
+        return render_template(
+            "dashboard.html",
+            tenancy=tenancy,
+            available_rooms=available_rooms,
+            invoices=invoices,
+        )
+
+    @app.route("/tenant/rooms")
+    @role_required("tenant")
+    def tenant_rooms():
+        db = get_admin_client()
+        owner_wa = fetch_owner_phone(db)
+        rooms = db.table("rooms").select("*").order("name").execute().data or []
+        for r in rooms:
+            msg = (
+                f"Halo Pemilik, saya tertarik menyewa kamar {r.get('name')} "
+                f"({r.get('category')}, Rp {float(r.get('price') or 0):,.0f}/bln)."
+            )
+            r["wa_booking_link"] = build_wa_link(owner_wa, msg)
+        return render_template("rooms.html", rooms=rooms)
+
+    @app.route("/tenant/maintenance", methods=["GET", "POST"])
+    @role_required("tenant")
+    def tenant_maintenance():
+        db = get_admin_client()
+        if request.method == "POST":
+            category = (request.form.get("category") or "kerusakan").strip()
+            title = (request.form.get("title") or "").strip()
+            description = (request.form.get("description") or "").strip()
+            if category not in ("kerusakan", "tetangga"):
+                category = "kerusakan"
+            if not title or not description:
+                flash("Judul dan deskripsi komplain wajib diisi.", "error")
+                return redirect(url_for("tenant_maintenance"))
+            try:
+                db.table("complaints").insert(
+                    {
+                        "category": category,
+                        "title": title,
+                        "description": description,
+                        "status": "open",
+                    }
+                ).execute()
+                flash("Komplain anonim berhasil dikirim.", "success")
+            except Exception as exc:
+                flash(f"Gagal mengirim komplain: {exc}", "error")
+            return redirect(url_for("tenant_maintenance"))
+
+        complaints = (
+            db.table("complaints")
+            .select("id, category, title, status, created_at")
+            .order("created_at", desc=True)
+            .limit(10)
+            .execute()
+            .data
+            or []
+        )
+        return render_template("maintenance.html", complaints=complaints)
+
+    @app.route("/tenant/payments", methods=["GET", "POST"])
+    @role_required("tenant")
+    def tenant_payments():
+        db = get_admin_client()
+        user = current_user()
+        tenancy = _get_tenant_tenancy(db, user.get("tenant_id", ""))
+        if not tenancy:
+            flash("Kamu belum memiliki kontrak kamar aktif.", "error")
+            return redirect(url_for("tenant_dashboard"))
+
+        if request.method == "POST":
+            file = request.files.get("proof")
+            invoice_id = (request.form.get("invoice_id") or "").strip()
+            amount_raw = request.form.get("amount")
+
+            if not file or not file.filename:
+                flash("Pilih file screenshot bukti pembayaran.", "error")
+                return redirect(url_for("tenant_payments"))
+
+            ext = os.path.splitext(file.filename)[1].lower()
+            if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+                flash("Format file harus PNG, JPG, JPEG, atau WEBP.", "error")
+                return redirect(url_for("tenant_payments"))
+
+            object_path = f"{tenancy['id']}/{datetime.utcnow().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}{ext}"
+            try:
+                content = file.read()
+                db.storage.from_(payment_bucket).upload(
+                    object_path,
+                    content,
+                    {"content-type": file.mimetype or "image/jpeg", "upsert": "false"},
+                )
+
+                if invoice_id:
+                    db.table("invoices").update(
+                        {"proof_path": object_path, "status": "pending"}
+                    ).eq("id", invoice_id).eq("tenancy_id", tenancy["id"]).execute()
+                else:
+                    room_price = float((tenancy.get("rooms") or {}).get("price") or 0)
+                    amount = float(amount_raw) if amount_raw else room_price
+                    db.table("invoices").insert(
+                        {
+                            "tenancy_id": tenancy["id"],
+                            "amount": amount,
+                            "due_date": date.today().isoformat(),
+                            "status": "pending",
+                            "proof_path": object_path,
+                        }
+                    ).execute()
+
+                flash("Bukti pembayaran berhasil diupload. Menunggu verifikasi pemilik.", "success")
+            except Exception as exc:
+                flash(f"Gagal upload bukti pembayaran: {exc}", "error")
+            return redirect(url_for("tenant_payments"))
+
+        invoices = (
+            db.table("invoices")
+            .select("*")
+            .eq("tenancy_id", tenancy["id"])
+            .order("due_date", desc=True)
+            .execute()
+            .data
+            or []
+        )
+        return render_template("payments.html", invoices=invoices, tenancy=tenancy)
+
+    return app
+
+
+app = _create_app()
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=5000, debug=True)

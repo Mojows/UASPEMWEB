@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% set role = session.get('user', {}).get('role') %}
+{% block title %}Pembayaran & Bukti{% endblock %}
+{% block content %}
+  {% if role == 'tenant' %}
+    <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-4">
+      <h1 class="font-semibold text-lg">Upload Bukti Pembayaran</h1>
+      <form method="POST" enctype="multipart/form-data" class="space-y-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if invoices %}
+          <select name="invoice_id" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+            <option value="">Tagihan baru / pembayaran langsung</option>
+            {% for inv in invoices %}
+              <option value="{{ inv.id }}">
+                {{ inv.due_date }} — Rp {{ "{:,.0f}".format(inv.amount or 0).replace(",", ".") }} ({{ inv.status }})
+              </option>
+            {% endfor %}
+          </select>
+        {% endif %}
+        <input type="number" name="amount" placeholder="Nominal transfer (jika tagihan baru)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <input type="file" name="proof" accept="image/png,image/jpeg,image/webp" required class="w-full text-sm">
+        <button type="submit" class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-4 py-2 text-sm font-medium">
+          Kirim Bukti Screenshot
+        </button>
+      </form>
+    </div>
+  {% else %}
+    <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm overflow-x-auto">
+      <h1 class="font-semibold text-lg mb-3">Tagihan & Verifikasi Bukti</h1>
+      <table class="w-full text-sm text-left">
+        <thead class="text-xs text-slate-500 border-b">
+          <tr>
+            <th class="py-2 pr-3">Penghuni</th>
+            <th class="py-2 pr-3">Kamar</th>
+            <th class="py-2 pr-3">Nominal</th>
+            <th class="py-2 pr-3">Status</th>
+            <th class="py-2 pr-3">Bukti</th>
+            <th class="py-2">Aksi</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y">
+          {% for inv in invoices %}
+          <tr>
+            <td class="py-2.5 pr-3">{{ ((inv.tenancies or {}).get('tenants') or {}).get('full_name', '-') }}</td>
+            <td class="py-2.5 pr-3">{{ ((inv.tenancies or {}).get('rooms') or {}).get('name', '-') }}</td>
+            <td class="py-2.5 pr-3">Rp {{ "{:,.0f}".format(inv.amount or 0).replace(",", ".") }}</td>
+            <td class="py-2.5 pr-3 capitalize">{{ inv.status }}</td>
+            <td class="py-2.5 pr-3">
+              {% if inv.proof_url %}
+                <a href="{{ inv.proof_url }}" target="_blank" rel="noopener" class="text-sky-700 underline text-xs">Lihat Screenshot</a>
+              {% else %}
+                <span class="text-xs text-slate-400">-</span>
+              {% endif %}
+            </td>
+            <td class="py-2.5 flex items-center gap-2">
+              {% if inv.status != 'paid' %}
+                <form method="POST" action="{{ url_for('verify_invoice', invoice_id=inv.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-xs">Verifikasi</button>
+                </form>
+              {% endif %}
+              <a href="{{ inv.wa_link }}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg border text-xs">WA</a>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="py-4 text-center text-slate-400">Belum ada tagihan.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+{% endblock %}

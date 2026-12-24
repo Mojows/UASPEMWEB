@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Daftar Penghuni{% endblock %}
+{% block content %}
+  <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm overflow-x-auto">
+    <h1 class="font-semibold text-lg mb-3">Penghuni Aktif</h1>
+    <table class="w-full text-sm text-left">
+      <thead class="text-xs text-slate-500 border-b">
+        <tr>
+          <th class="py-2 pr-4">Nama</th>
+          <th class="py-2 pr-4">Email</th>
+          <th class="py-2 pr-4">Kamar</th>
+          <th class="py-2 pr-4">Status Kontrak</th>
+          <th class="py-2">Jatuh Tempo</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y">
+        {% for t in tenancies %}
+        <tr>
+          <td class="py-2.5 pr-4 font-medium">{{ (t.tenants or {}).get('full_name', '-') }}</td>
+          <td class="py-2.5 pr-4">{{ (t.tenants or {}).get('email', '-') }}</td>
+          <td class="py-2.5 pr-4">{{ (t.rooms or {}).get('name', '-') }}</td>
+          <td class="py-2.5 pr-4 capitalize">{{ t.status }}</td>
+          <td class="py-2.5">{{ t.end_date or '-' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="py-4 text-center text-slate-400">Belum ada data penghuni.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}

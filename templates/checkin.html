@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Check-in & Buat Akun Penghuni{% endblock %}
+{% block content %}
+  <div class="bg-white border border-sky-100 rounded-2xl p-5 max-w-2xl shadow-sm">
+    <h1 class="font-semibold text-lg mb-4">Check-in Penghuni Baru</h1>
+    <form method="POST" class="space-y-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <input type="text" name="full_name" placeholder="Nama lengkap penghuni" required class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <input type="email" name="email" placeholder="Email login penghuni" required class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <input type="text" name="phone" placeholder="No. WA (08xxxx)" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <input type="password" name="password" placeholder="Password awal (opsional, auto-generate)" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <select name="room_id" required class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+          <option value="">Pilih kamar kosong</option>
+          {% for r in rooms %}
+            <option value="{{ r.id }}">{{ r.name }} ({{ r.category }} - Rp {{ "{:,.0f}".format(r.price or 0).replace(",", ".") }})</option>
+          {% endfor %}
+        </select>
+        <input type="date" name="end_date" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <input type="number" name="amount" placeholder="Nominal tagihan awal (kosong = harga kamar)" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <input type="number" name="deposit" placeholder="Deposit" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <input type="text" name="emergency_contact" placeholder="Kontak darurat" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <select name="payment_status" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+          <option value="unpaid">Belum Lunas</option>
+          <option value="paid">Lunas</option>
+        </select>
+      </div>
+      <button type="submit" class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-4 py-2.5 text-sm font-medium">
+        Buat Akun & Proses Check-in
+      </button>
+    </form>
+  </div>
+{% endblock %}

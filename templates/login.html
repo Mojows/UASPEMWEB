@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title or "Login Kost" }}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gradient-to-br from-sky-50 via-white to-slate-100 min-h-screen flex items-center justify-center p-4">
+  <div class="w-full max-w-md bg-white border border-sky-100 rounded-2xl p-6 shadow-sm space-y-5">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-sky-600 text-white font-bold flex items-center justify-center">K</div>
+      <div>
+        <h1 class="font-semibold text-lg text-slate-900">{{ title or "Login Kost" }}</h1>
+        <p class="text-xs text-slate-500">Sistem Manajemen Kost Dual-Role</p>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl text-xs font-medium">
+      <a href="{{ url_for('login_owner') }}"
+         class="text-center py-2 rounded-lg {{ 'bg-white text-sky-700 shadow-sm' if login_role == 'owner' else 'text-slate-600 hover:text-slate-900' }}">
+        Pemilik Kost
+      </a>
+      <a href="{{ url_for('login_tenant') }}"
+         class="text-center py-2 rounded-lg {{ 'bg-white text-sky-700 shadow-sm' if login_role == 'tenant' else 'text-slate-600 hover:text-slate-900' }}">
+        Penghuni Kost
+      </a>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="space-y-2">
+          {% for cat, msg in messages %}
+            <div class="px-3 py-2.5 rounded-xl text-xs border {% if cat == 'error' %}bg-red-50 border-red-200 text-red-700{% else %}bg-sky-50 border-sky-200 text-sky-800{% endif %}">
+              {{ msg }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <form method="POST" class="space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Email</label>
+        <input type="email" name="email" required autocomplete="email"
+               class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Password</label>
+        <input type="password" name="password" required autocomplete="current-password"
+               class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+      </div>
+      <button type="submit" class="w-full bg-sky-600 hover:bg-sky-700 text-white font-medium py-2.5 rounded-xl text-sm transition">
+        Masuk
+      </button>
+    </form>
+  </div>
+</body>
+</html>

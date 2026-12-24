@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Kost App{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gradient-to-br from-sky-50 via-white to-slate-100 text-slate-900 min-h-screen">
+  {% set role = session.get('user', {}).get('role') %}
+  <div class="max-w-7xl mx-auto p-4 md:p-6 grid grid-cols-1 md:grid-cols-12 gap-6">
+    <aside class="md:col-span-3 bg-white/95 border border-sky-100 rounded-2xl p-4 h-fit space-y-4 shadow-sm">
+      <div class="border-b border-slate-100 pb-3">
+        <p class="text-xs uppercase tracking-wider text-sky-600 font-semibold">
+          {{ 'Panel Penghuni' if role == 'tenant' else 'Panel Pemilik' }}
+        </p>
+        <p class="font-semibold text-base text-slate-900">{{ session.get('user', {}).get('name', 'User') }}</p>
+        <p class="text-xs text-slate-500 truncate">{{ session.get('user', {}).get('email', '') }}</p>
+      </div>
+
+      <nav class="space-y-1 text-sm">
+        {% if role == 'tenant' %}
+          <a href="{{ url_for('tenant_dashboard') }}" class="block px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">Ringkasan</a>
+          <a href="{{ url_for('tenant_rooms') }}" class="block px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">Kamar (Read-only)</a>
+          <a href="{{ url_for('tenant_maintenance') }}" class="block px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">Komplain Anonim</a>
+          <a href="{{ url_for('tenant_payments') }}" class="block px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">Bayar & Bukti</a>
+        {% else %}
+          <a href="{{ url_for('owner_dashboard') }}" class="block px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">Dashboard</a>
+          <a href="{{ url_for('owner_rooms') }}" class="block px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">Kamar & Kategori</a>
+          <a href="{{ url_for('owner_checkin') }}" class="block px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">Check-in & Akun</a>
+          <a href="{{ url_for('owner_tenants') }}" class="block px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">Daftar Penghuni</a>
+          <a href="{{ url_for('owner_maintenance') }}" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">
+            <span>Komplain Anonim</span>
+            <span class="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">{{ open_complaints_count or 0 }}</span>
+          </a>
+          <a href="{{ url_for('owner_payments') }}" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-sky-50 hover:text-sky-700 font-medium">
+            <span>Tagihan & Bukti</span>
+            <span class="text-xs bg-sky-100 text-sky-800 px-2 py-0.5 rounded-full">{{ due_count or 0 }}</span>
+          </a>
+        {% endif %}
+      </nav>
+
+      <form method="POST" action="{{ url_for('logout') }}" class="pt-2 border-t border-slate-100">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="w-full text-left px-3 py-2 rounded-xl text-sm text-red-600 hover:bg-red-50 font-medium">
+          Keluar
+        </button>
+      </form>
+    </aside>
+
+    <main class="md:col-span-9 space-y-5">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          <div class="space-y-2">
+            {% for cat, msg in messages %}
+              <div class="px-4 py-3 rounded-xl text-sm border {% if cat == 'error' %}bg-red-50 border-red-200 text-red-700{% else %}bg-sky-50 border-sky-200 text-sky-800{% endif %}">
+                {{ msg }}
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% endwith %}
+
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>
