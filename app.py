@@ -1,8 +1,7 @@
 import os
 import re
 import secrets
-import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from functools import wraps
 from urllib.parse import quote
 
@@ -158,6 +157,49 @@ def _create_app() -> Flask:
             hydrated.append(item)
         return hydrated
 
+    def sync_room_status_from_tenancies(db: Client, room_id: str | None) -> str:
+        if not room_id:
+            return "available"
+        active_rows = (
+            db.table("tenancies")
+            .select("id")
+            .eq("room_id", room_id)
+            .eq("status", "active")
+            .execute()
+            .data
+            or []
+        )
+        room_rows = db.table("rooms").select("status").eq("id", room_id).limit(1).execute().data or []
+        current_status = room_rows[0].get("status") if room_rows else "available"
+        if active_rows:
+            target = "occupied"
+        elif current_status == "maintenance":
+            target = "maintenance"
+        else:
+            target = "available"
+        db.table("rooms").update({"status": target}).eq("id", room_id).execute()
+        return target
+
+    def delete_auth_user_safe(db: Client, auth_user_id: str | None, email: str | None = None) -> tuple[bool, str | None]:
+        uid = auth_user_id
+        if not uid and email:
+            try:
+                users_res = db.auth.admin.list_users()
+                users_list = getattr(users_res, "users", None) or (users_res if isinstance(users_res, list) else [])
+                for u in users_list:
+                    if (getattr(u, "email", "") or "").lower() == email.strip().lower():
+                        uid = getattr(u, "id", None)
+                        break
+            except Exception:
+                pass
+        if not uid:
+            return False, None
+        try:
+            db.auth.admin.delete_user(uid)
+            return True, None
+        except Exception as exc:
+            return False, f"Akun Auth gagal dihapus otomatis: {exc}"
+
     def upsert_auth_user_and_password(
         db: Client,
         email: str,
@@ -281,13 +323,14 @@ def _create_app() -> Flask:
                     db.table("tenants")
                     .select("id, auth_user_id, email, full_name, status")
                     .eq("auth_user_id", auth_user.id)
+                    .eq("status", "active")
                     .limit(1)
                     .execute()
                     .data
                     or []
                 )
                 if not tenant_rows:
-                    flash("Akun penghuni belum terhubung ke data kost. Hubungi pemilik kost.", "error")
+                    flash("Akun penghuni sudah tidak aktif atau belum terhubung. Hubungi pemilik kost.", "error")
                     return redirect(url_for("login_tenant"))
 
                 tenant = tenant_rows[0]
@@ -405,13 +448,39 @@ def _create_app() -> Flask:
                     if not room_id:
                         flash("ID kamar tidak ditemukan.", "error")
                         return redirect(url_for("owner_rooms"))
+
+                    active_tenancies = (
+                        db.table("tenancies")
+                        .select("id, tenant_id")
+                        .eq("room_id", room_id)
+                        .eq("status", "active")
+                        .execute()
+                        .data
+                        or []
+                    )
+                    if active_tenancies and status == "available":
+                        flash(
+                            "Kamar masih ditempati penghuni aktif. Checkout & hapus akun penghuni dulu sebelum mengubah status menjadi kosong.",
+                            "error",
+                        )
+                        return redirect(url_for("owner_rooms"))
+
                     db.table("rooms").update(payload).eq("id", room_id).execute()
+                    sync_room_status_from_tenancies(db, room_id)
                     flash("Data kamar berhasil diperbarui.", "success")
             except Exception as exc:
                 flash(f"Gagal menyimpan kamar: {exc}", "error")
             return redirect(url_for("owner_rooms"))
 
         rooms = db.table("rooms").select("*").order("name").execute().data or []
+        active_tenancies = hydrate_tenancies(
+            db, db.table("tenancies").select("*").eq("status", "active").execute().data or []
+        )
+        active_by_room = {t["room_id"]: t for t in active_tenancies if t.get("room_id")}
+        for r in rooms:
+            t = active_by_room.get(r["id"])
+            r["has_active_tenant"] = bool(t)
+            r["active_tenant_name"] = (t.get("tenants") or {}).get("full_name") if t else None
         return render_template("rooms.html", rooms=rooms)
 
     @app.route("/owner/checkin", methods=["GET", "POST"])
@@ -562,6 +631,65 @@ def _create_app() -> Flask:
             )
             t["wa_cred_link"] = build_wa_link(tenant.get("phone"), msg)
         return render_template("tenants.html", tenancies=tenancies)
+
+    @app.route("/owner/tenants/<tenant_id>/checkout", methods=["POST"])
+    @role_required("owner")
+    def checkout_tenant(tenant_id: str):
+        db = get_admin_client()
+        tenancy_id = (request.form.get("tenancy_id") or "").strip()
+        hard_delete = (request.form.get("mode") or "delete") == "delete"
+
+        try:
+            rows = db.table("tenants").select("*").eq("id", tenant_id).limit(1).execute().data or []
+            if not rows:
+                flash("Data penghuni tidak ditemukan.", "error")
+                return redirect(url_for("owner_tenants"))
+            tenant = rows[0]
+
+            if tenancy_id:
+                tenancies = db.table("tenancies").select("*").eq("id", tenancy_id).execute().data or []
+            else:
+                tenancies = db.table("tenancies").select("*").eq("tenant_id", tenant_id).execute().data or []
+
+            room_ids = {t.get("room_id") for t in tenancies if t.get("room_id")}
+
+            # Akhiri tenancy aktif agar kamar tidak lagi tercatat terisi
+            if tenancy_id:
+                db.table("tenancies").update(
+                    {"status": "ended", "end_date": date.today().isoformat()}
+                ).eq("id", tenancy_id).execute()
+            else:
+                db.table("tenancies").update(
+                    {"status": "ended", "end_date": date.today().isoformat()}
+                ).eq("tenant_id", tenant_id).eq("status", "active").execute()
+
+            # Hapus akun Supabase Auth
+            _, auth_warning = delete_auth_user_safe(
+                db, tenant.get("auth_user_id"), tenant.get("email")
+            )
+            if auth_warning:
+                flash(auth_warning, "warning")
+
+            # Hapus atau nonaktifkan record penghuni
+            if hard_delete:
+                db.table("tenants").delete().eq("id", tenant_id).execute()
+            else:
+                db.table("tenants").update(
+                    {"status": "inactive", "auth_user_id": None, "initial_password": None}
+                ).eq("id", tenant_id).execute()
+
+            # Sinkronkan status kamar terkait
+            for rid in room_ids:
+                sync_room_status_from_tenancies(db, rid)
+
+            flash(
+                f"Penghuni {tenant.get('full_name') or tenant.get('email')} berhasil di-checkout, akun dihapus, dan status kamar diperbarui.",
+                "success",
+            )
+        except Exception as exc:
+            flash(f"Gagal checkout/hapus penghuni: {exc}", "error")
+
+        return redirect(url_for("owner_tenants"))
 
     @app.route("/owner/tenants/<tenant_id>/reset-password", methods=["POST"])
     @role_required("owner")
@@ -775,6 +903,8 @@ def _create_app() -> Flask:
     @role_required("tenant")
     def tenant_maintenance():
         db = get_admin_client()
+        user = current_user()
+        tenancy = _get_tenant_tenancy(db, user.get("tenant_id", ""))
         if request.method == "POST":
             category = (request.form.get("category") or "kerusakan").strip()
             title = (request.form.get("title") or "").strip()
@@ -787,21 +917,24 @@ def _create_app() -> Flask:
             try:
                 db.table("complaints").insert(
                     {
+                        "tenant_id": user.get("tenant_id"),
+                        "room_id": tenancy.get("room_id") if tenancy else None,
                         "category": category,
                         "title": title,
                         "description": description,
                         "status": "open",
                     }
                 ).execute()
-                flash("Komplain anonim berhasil dikirim.", "success")
+                flash("Komplain berhasil dikirim.", "success")
             except Exception as exc:
                 flash(f"Gagal mengirim komplain: {exc}", "error")
             return redirect(url_for("tenant_maintenance"))
+
         complaints = (
             db.table("complaints")
-            .select("id, category, title, status, created_at")
+            .select("*")
+            .eq("tenant_id", user.get("tenant_id", ""))
             .order("created_at", desc=True)
-            .limit(10)
             .execute()
             .data
             or []
@@ -814,52 +947,27 @@ def _create_app() -> Flask:
         db = get_admin_client()
         user = current_user()
         tenancy = _get_tenant_tenancy(db, user.get("tenant_id", ""))
-        if not tenancy:
-            flash("Kamu belum memiliki kontrak kamar aktif.", "error")
-            return redirect(url_for("tenant_dashboard"))
-
         if request.method == "POST":
-            file = request.files.get("proof")
             invoice_id = (request.form.get("invoice_id") or "").strip()
-            amount_raw = request.form.get("amount")
-            if not file or not file.filename:
-                flash("Pilih file bukti pembayaran.", "error")
+            file = request.files.get("proof")
+            if not invoice_id or not file or not file.filename:
+                flash("Pilih tagihan dan file bukti pembayaran.", "error")
                 return redirect(url_for("tenant_payments"))
-            ext = os.path.splitext(file.filename)[1].lower()
-            if ext not in (".png", ".jpg", ".jpeg", ".webp"):
-                flash("Format file harus PNG, JPG, JPEG, atau WEBP.", "error")
-                return redirect(url_for("tenant_payments"))
-            object_path = (
-                f"{tenancy['id']}/{datetime.utcnow().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}{ext}"
-            )
             try:
+                ext = os.path.splitext(file.filename)[1].lower() or ".jpg"
+                storage_path = f"{user.get('tenant_id')}/{invoice_id}{ext}"
+                content = file.read()
                 db.storage.from_(payment_bucket).upload(
-                    object_path,
-                    file.read(),
-                    {"content-type": file.mimetype or "image/jpeg", "upsert": "false"},
+                    storage_path,
+                    content,
+                    {"content-type": file.mimetype or "image/jpeg", "upsert": "true"},
                 )
-                if invoice_id:
-                    db.table("invoices").update(
-                        {"proof_path": object_path, "status": "pending"}
-                    ).eq("id", invoice_id).eq("tenancy_id", tenancy["id"]).execute()
-                else:
-                    amount = (
-                        float(amount_raw)
-                        if amount_raw
-                        else float((tenancy.get("rooms") or {}).get("price") or 0)
-                    )
-                    db.table("invoices").insert(
-                        {
-                            "tenancy_id": tenancy["id"],
-                            "amount": amount,
-                            "due_date": date.today().isoformat(),
-                            "status": "pending",
-                            "proof_path": object_path,
-                        }
-                    ).execute()
-                flash("Bukti pembayaran berhasil diupload. Menunggu verifikasi pemilik.", "success")
+                db.table("invoices").update(
+                    {"proof_path": storage_path, "status": "pending"}
+                ).eq("id", invoice_id).execute()
+                flash("Bukti pembayaran berhasil diunggah.", "success")
             except Exception as exc:
-                flash(f"Gagal upload bukti pembayaran: {exc}", "error")
+                flash(f"Gagal unggah bukti: {exc}", "error")
             return redirect(url_for("tenant_payments"))
 
         invoices = (
@@ -870,6 +978,8 @@ def _create_app() -> Flask:
             .execute()
             .data
             or []
+            if tenancy
+            else []
         )
         return render_template("payments.html", invoices=invoices, tenancy=tenancy)
 
@@ -877,6 +987,3 @@ def _create_app() -> Flask:
 
 
 app = _create_app()
-
-if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=True)

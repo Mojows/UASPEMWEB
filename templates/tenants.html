@@ -1,84 +1,135 @@
-{% extends "base.html" %}
-{% block title %}Daftar Penghuni & Akun Login{% endblock %}
-{% block content %}
-  <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daftar Penghuni - Kost Management</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
       <div>
-        <h1 class="font-semibold text-lg text-slate-900">Daftar Penghuni Kost</h1>
-        <p class="text-xs text-slate-500">Lihat kredensial akun, kirim via WhatsApp, atau ganti/reset password penghuni.</p>
+        <h1 class="text-2xl font-bold">Daftar Penghuni Kost</h1>
+        <p class="text-sm text-slate-400">Kelola akun login, kirim kredensial WA, reset password, dan checkout penghuni.</p>
       </div>
-      <a href="{{ url_for('owner_checkin') }}"
-         class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-3.5 py-2 text-xs font-medium">
-        + Check-in Penghuni
-      </a>
+      <div class="flex items-center gap-2">
+        <a href="{{ url_for('owner_dashboard') }}" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm">Dashboard</a>
+        <a href="{{ url_for('owner_rooms') }}" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm">Kamar</a>
+        <a href="{{ url_for('owner_checkin') }}" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-medium">+ Check-in</a>
+      </div>
     </div>
 
-    <div class="overflow-x-auto">
-      <table class="w-full text-left border-collapse text-sm">
-        <thead>
-          <tr class="border-b border-slate-200 text-xs text-slate-500">
-            <th class="py-2.5 pr-3">Penghuni</th>
-            <th class="py-2.5 pr-3">Kamar</th>
-            <th class="py-2.5 pr-3">Akun &amp; Password</th>
-            <th class="py-2.5 pr-3">Akhir Periode</th>
-            <th class="py-2.5">Aksi</th>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="space-y-2 mb-6">
+          {% for category, message in messages %}
+            <div class="px-4 py-3 rounded-lg text-sm border {% if category == 'success' %}bg-emerald-950/60 border-emerald-700 text-emerald-200{% elif category == 'warning' %}bg-amber-950/60 border-amber-700 text-amber-200{% else %}bg-rose-950/60 border-rose-700 text-rose-200{% endif %}">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead class="bg-slate-800/70 text-slate-300">
+          <tr>
+            <th class="px-4 py-3">Penghuni</th>
+            <th class="px-4 py-3">Kamar</th>
+            <th class="px-4 py-3">Password Awal</th>
+            <th class="px-4 py-3">Status</th>
+            <th class="px-4 py-3">Aksi</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-slate-100">
+        <tbody class="divide-y divide-slate-800">
           {% for t in tenancies %}
             {% set tenant = t.tenants or {} %}
             {% set room = t.rooms or {} %}
             <tr class="align-top">
-              <td class="py-3 pr-3">
-                <div class="font-medium text-slate-900">{{ tenant.full_name or '-' }}</div>
-                <div class="text-xs text-slate-500">{{ tenant.phone or 'No. WA belum diisi' }}</div>
+              <td class="px-4 py-3">
+                <div class="font-semibold text-white">{{ tenant.full_name or '-' }}</div>
+                <div class="text-xs text-slate-400">{{ tenant.email or '-' }}</div>
+                <div class="text-xs text-slate-400">{{ tenant.phone or '-' }}</div>
               </td>
-              <td class="py-3 pr-3">
-                <div class="font-medium text-slate-800">{{ room.name or '-' }}</div>
-                <div class="text-xs text-slate-500 capitalize">{{ t.status or '-' }}</div>
+              <td class="px-4 py-3">
+                <div class="font-medium">{{ room.name or '-' }}</div>
+                <div class="text-xs text-slate-400">Jatuh tempo: {{ t.end_date or '-' }}</div>
               </td>
-              <td class="py-3 pr-3 text-xs space-y-1">
-                <div class="text-slate-700">{{ tenant.email or '-' }}</div>
-                <div class="text-slate-600">
-                  Password: <span class="font-mono font-semibold text-slate-900">{{ tenant.initial_password or '-' }}</span>
-                </div>
+              <td class="px-4 py-3 font-mono text-xs text-amber-300">
+                {{ tenant.initial_password or '-' }}
               </td>
-              <td class="py-3 pr-3 text-xs text-slate-600">
-                {{ t.end_date or '-' }}
+              <td class="px-4 py-3">
+                {% if t.status == 'active' %}
+                  <span class="px-2 py-1 rounded text-xs bg-emerald-900/70 text-emerald-300">Aktif</span>
+                {% else %}
+                  <span class="px-2 py-1 rounded text-xs bg-slate-800 text-slate-400">{{ t.status or 'ended' }}</span>
+                {% endif %}
               </td>
-              <td class="py-3">
-                <div class="flex flex-wrap items-center gap-2">
+              <td class="px-4 py-3 space-y-2 min-w-[260px]">
+                <div class="flex flex-wrap gap-2">
                   {% if t.wa_cred_link %}
-                    <a href="{{ t.wa_cred_link }}" target="_blank" rel="noopener"
-                       class="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-medium">
+                    <a
+                      href="{{ t.wa_cred_link }}"
+                      target="_blank"
+                      rel="noopener"
+                      class="px-2.5 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs font-medium"
+                    >
                       Kirim WA
                     </a>
                   {% endif %}
 
-                  <form method="POST"
-                        action="{{ url_for('reset_tenant_password', tenant_id=tenant.id) }}"
-                        class="flex items-center gap-1.5">
+                  {% if t.status == 'active' and tenant.id %}
+                    <form
+                      action="{{ url_for('checkout_tenant', tenant_id=tenant.id) }}"
+                      method="POST"
+                      onsubmit="return confirm('Checkout dan hapus akun {{ tenant.full_name or tenant.email }}? Kamar akan otomatis disinkronkan jadi kosong jika tidak ada penghuni lain.');"
+                    >
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <input type="hidden" name="tenancy_id" value="{{ t.id }}">
+                      <input type="hidden" name="mode" value="delete">
+                      <button
+                        type="submit"
+                        class="px-2.5 py-1.5 rounded bg-rose-700 hover:bg-rose-600 text-xs font-medium text-white"
+                      >
+                        Checkout &amp; Hapus Akun
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+
+                {% if t.status == 'active' and tenant.id %}
+                  <form
+                    action="{{ url_for('reset_tenant_password', tenant_id=tenant.id) }}"
+                    method="POST"
+                    class="flex items-center gap-1.5"
+                  >
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="text" name="new_password" minlength="6"
-                           placeholder="Password baru (opsional)"
-                           class="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-sky-600">
-                    <button type="submit"
-                            class="rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 text-xs font-medium">
-                      Ganti / Reset
+                    <input
+                      type="text"
+                      name="new_password"
+                      placeholder="Password baru (opsional)"
+                      class="w-40 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                    >
+                    <button
+                      type="submit"
+                      class="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-xs font-medium text-slate-950"
+                    >
+                      Reset Sandi
                     </button>
                   </form>
-                </div>
+                {% endif %}
               </td>
             </tr>
           {% else %}
             <tr>
-              <td colspan="5" class="py-6 text-center text-xs text-slate-500">
-                Belum ada data penghuni.
-              </td>
+              <td colspan="5" class="px-4 py-8 text-center text-slate-400">Belum ada data penghuni.</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
   </div>
-{% endblock %}
+</body>
+</html>
