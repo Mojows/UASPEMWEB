@@ -1,9 +1,14 @@
 import os
 import re
 import secrets
+import sys
 from datetime import date, timedelta
 from functools import wraps
-from urllib.parse import quote
+from pathlib import Path
+
+ROOT_DIR = str(Path(__file__).resolve().parent)
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 
 from dotenv import load_dotenv
 from flask import (
@@ -18,6 +23,17 @@ from flask import (
 from flask_wtf.csrf import CSRFProtect
 from supabase import Client, create_client
 
+from services.kost_service import (
+    build_wa_link,
+    delete_auth_user_safe,
+    delete_room_photo_safe,
+    fetch_kost_profile,
+    fetch_owner_phone,
+    generate_readable_password,
+    sync_room_status_from_tenancies,
+    upload_room_photo,
+)
+
 load_dotenv()
 
 
@@ -27,6 +43,7 @@ def _create_app() -> Flask:
     secret_key = os.getenv("FLASK_SECRET_KEY") or os.getenv("SECRET_KEY") or secrets.token_hex(32)
     app.config["SECRET_KEY"] = secret_key
     app.config["WTF_CSRF_TIME_LIMIT"] = 3600
+    app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     if os.getenv("FLASK_ENV") == "production" or os.getenv("VERCEL") == "1":
@@ -39,6 +56,7 @@ def _create_app() -> Flask:
     supabase_anon_key = (os.getenv("SUPABASE_ANON_KEY") or "").strip()
     supabase_service_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or supabase_anon_key).strip()
     payment_bucket = (os.getenv("SUPABASE_PAYMENT_BUCKET") or "payment-proofs").strip()
+    room_photo_bucket = (os.getenv("SUPABASE_ROOM_BUCKET") or payment_bucket).strip()
     owner_wa_default = re.sub(r"\D", "", os.getenv("OWNER_WA_NUMBER") or "6281234567890")
 
     def get_admin_client() -> Client:
@@ -50,21 +68,6 @@ def _create_app() -> Flask:
         if not supabase_url or not supabase_anon_key:
             raise RuntimeError("SUPABASE_URL atau SUPABASE_ANON_KEY belum diatur.")
         return create_client(supabase_url, supabase_anon_key)
-
-    def normalize_wa(phone: str | None) -> str:
-        digits = re.sub(r"\D", "", phone or "")
-        if not digits:
-            return owner_wa_default
-        if digits.startswith("0"):
-            return "62" + digits[1:]
-        return digits
-
-    def build_wa_link(phone: str | None, text: str) -> str:
-        target = normalize_wa(phone)
-        return f"https://wa.me/{target}?text={quote(text)}"
-
-    def generate_readable_password() -> str:
-        return f"kost-{secrets.token_hex(3)}"
 
     def current_user() -> dict | None:
         user = session.get("user")
@@ -91,15 +94,6 @@ def _create_app() -> Flask:
             return wrapper
 
         return decorator
-
-    def fetch_owner_phone(db: Client) -> str:
-        try:
-            rows = db.table("owners").select("phone").limit(1).execute().data or []
-            if rows and rows[0].get("phone"):
-                return normalize_wa(rows[0]["phone"])
-        except Exception:
-            pass
-        return owner_wa_default
 
     @app.context_processor
     def inject_nav_counts():
@@ -141,7 +135,7 @@ def _create_app() -> Flask:
         if room_ids:
             r_rows = (
                 db.table("rooms")
-                .select("id, name, category, price, status, notes")
+                .select("id, name, category, price, status, notes, photo_url")
                 .in_("id", room_ids)
                 .execute()
                 .data
@@ -156,49 +150,6 @@ def _create_app() -> Flask:
             item["rooms"] = rooms_map.get(t.get("room_id")) or {}
             hydrated.append(item)
         return hydrated
-
-    def sync_room_status_from_tenancies(db: Client, room_id: str | None) -> str:
-        if not room_id:
-            return "available"
-        active_rows = (
-            db.table("tenancies")
-            .select("id")
-            .eq("room_id", room_id)
-            .eq("status", "active")
-            .execute()
-            .data
-            or []
-        )
-        room_rows = db.table("rooms").select("status").eq("id", room_id).limit(1).execute().data or []
-        current_status = room_rows[0].get("status") if room_rows else "available"
-        if active_rows:
-            target = "occupied"
-        elif current_status == "maintenance":
-            target = "maintenance"
-        else:
-            target = "available"
-        db.table("rooms").update({"status": target}).eq("id", room_id).execute()
-        return target
-
-    def delete_auth_user_safe(db: Client, auth_user_id: str | None, email: str | None = None) -> tuple[bool, str | None]:
-        uid = auth_user_id
-        if not uid and email:
-            try:
-                users_res = db.auth.admin.list_users()
-                users_list = getattr(users_res, "users", None) or (users_res if isinstance(users_res, list) else [])
-                for u in users_list:
-                    if (getattr(u, "email", "") or "").lower() == email.strip().lower():
-                        uid = getattr(u, "id", None)
-                        break
-            except Exception:
-                pass
-        if not uid:
-            return False, None
-        try:
-            db.auth.admin.delete_user(uid)
-            return True, None
-        except Exception as exc:
-            return False, f"Akun Auth gagal dihapus otomatis: {exc}"
 
     def upsert_auth_user_and_password(
         db: Client,
@@ -232,7 +183,10 @@ def _create_app() -> Flask:
                 return user_obj.id
         except Exception:
             users_res = db.auth.admin.list_users()
-            users_list = getattr(users_res, "users", None) or (users_res if isinstance(users_res, list) else [])
+            users_list = (
+                getattr(users_res, "users", None)
+                or (users_res if isinstance(users_res, list) else [])
+            )
             for u in users_list:
                 if (getattr(u, "email", "") or "").lower() == email.lower():
                     uid = getattr(u, "id", None)
@@ -249,29 +203,62 @@ def _create_app() -> Flask:
             raise
         return None
 
-    # ---------------- AUTH ----------------
+    # ---------------- PUBLIC LANDING ----------------
 
     @app.route("/")
     def index():
-        user = current_user()
-        if not user:
-            return redirect(url_for("login_owner"))
-        return redirect(url_for("tenant_dashboard" if user.get("role") == "tenant" else "owner_dashboard"))
+        db = get_admin_client()
+        profile = fetch_kost_profile(db)
+        owner_wa = fetch_owner_phone(db, owner_wa_default)
+        rooms = db.table("rooms").select("*").order("name").execute().data or []
+        active_tenancies = (
+            db.table("tenancies").select("room_id").eq("status", "active").execute().data or []
+        )
+        occupied_ids = {t.get("room_id") for t in active_tenancies if t.get("room_id")}
+
+        available_count = 0
+        gallery = []
+        for r in rooms:
+            is_occupied = (r.get("id") in occupied_ids) or (r.get("status") == "occupied")
+            is_available = (not is_occupied) and (r.get("status") == "available")
+            r["is_available"] = is_available
+            if is_available:
+                available_count += 1
+            msg = (
+                f"Halo Pemilik {profile['name']}, saya berminat menyewa kamar {r.get('name')} "
+                f"({r.get('category')}, Rp {float(r.get('price') or 0):,.0f}/bln)."
+            )
+            r["wa_booking_link"] = build_wa_link(owner_wa, msg, owner_wa_default)
+            if r.get("photo_url"):
+                gallery.append({"name": r.get("name"), "url": r.get("photo_url"), "notes": r.get("notes")})
+
+        return render_template(
+            "landing.html",
+            profile=profile,
+            rooms=rooms,
+            gallery=gallery,
+            available_count=available_count,
+            occupied_count=len(rooms) - available_count,
+        )
+
+    # ---------------- AUTH ----------------
 
     def _handle_login(expected_role: str):
         owner_wa_link = None
         if expected_role == "tenant":
             try:
                 db = get_admin_client()
-                owner_phone = fetch_owner_phone(db)
+                owner_phone = fetch_owner_phone(db, owner_wa_default)
                 owner_wa_link = build_wa_link(
                     owner_phone,
                     "Halo Pemilik Kost, saya penghuni lupa password akun saya. Boleh dibantu cek/reset passwordnya?",
+                    owner_wa_default,
                 )
             except Exception:
                 owner_wa_link = build_wa_link(
                     owner_wa_default,
                     "Halo Pemilik Kost, saya lupa password akun saya.",
+                    owner_wa_default,
                 )
 
         if request.method == "POST":
@@ -368,7 +355,7 @@ def _create_app() -> Flask:
     def logout():
         session.clear()
         flash("Kamu sudah keluar.", "success")
-        return redirect(url_for("login_owner"))
+        return redirect(url_for("index"))
 
     # ---------------- OWNER ROUTES ----------------
 
@@ -414,6 +401,53 @@ def _create_app() -> Flask:
         db = get_admin_client()
         if request.method == "POST":
             action = (request.form.get("action") or "").strip()
+
+            if action == "remove_photo":
+                room_id = (request.form.get("room_id") or "").strip()
+                if not room_id:
+                    flash("ID kamar tidak ditemukan.", "error")
+                    return redirect(url_for("owner_rooms"))
+                try:
+                    rows = db.table("rooms").select("photo_url").eq("id", room_id).limit(1).execute().data or []
+                    old_photo = rows[0].get("photo_url") if rows else None
+                    delete_room_photo_safe(db, room_photo_bucket, old_photo)
+                    db.table("rooms").update({"photo_url": None}).eq("id", room_id).execute()
+                    flash("Foto kamar dihapus.", "success")
+                except Exception as exc:
+                    flash(f"Gagal menghapus foto: {exc}", "error")
+                return redirect(url_for("owner_rooms"))
+
+            if action == "delete":
+                room_id = (request.form.get("room_id") or "").strip()
+                if not room_id:
+                    flash("ID kamar tidak ditemukan.", "error")
+                    return redirect(url_for("owner_rooms"))
+                try:
+                    active_tenancies = (
+                        db.table("tenancies")
+                        .select("id")
+                        .eq("room_id", room_id)
+                        .eq("status", "active")
+                        .execute()
+                        .data
+                        or []
+                    )
+                    if active_tenancies:
+                        flash(
+                            "Kamar masih ditempati penghuni aktif. Checkout & hapus akun penghuni dulu sebelum menghapus kamar.",
+                            "error",
+                        )
+                        return redirect(url_for("owner_rooms"))
+
+                    rows = db.table("rooms").select("photo_url").eq("id", room_id).limit(1).execute().data or []
+                    old_photo = rows[0].get("photo_url") if rows else None
+                    delete_room_photo_safe(db, room_photo_bucket, old_photo)
+                    db.table("rooms").delete().eq("id", room_id).execute()
+                    flash("Kamar berhasil dihapus.", "success")
+                except Exception as exc:
+                    flash(f"Gagal menghapus kamar: {exc}", "error")
+                return redirect(url_for("owner_rooms"))
+
             name = (request.form.get("name") or "").strip()
             category = (request.form.get("category") or "biasa").strip()
             status = (request.form.get("status") or "available").strip()
@@ -437,10 +471,16 @@ def _create_app() -> Flask:
                     "status": status,
                     "notes": notes or None,
                 }
+                photo_file = request.files.get("photo")
                 if action == "create":
                     if not name:
                         flash("Nama kamar wajib diisi.", "error")
                         return redirect(url_for("owner_rooms"))
+                    photo_url = upload_room_photo(
+                        db, room_photo_bucket, name.lower().replace(" ", "-"), photo_file
+                    )
+                    if photo_url:
+                        payload["photo_url"] = photo_url
                     db.table("rooms").insert(payload).execute()
                     flash("Kamar baru berhasil ditambahkan.", "success")
                 elif action == "update":
@@ -464,6 +504,14 @@ def _create_app() -> Flask:
                             "error",
                         )
                         return redirect(url_for("owner_rooms"))
+
+                    rows = db.table("rooms").select("photo_url").eq("id", room_id).limit(1).execute().data or []
+                    old_photo = rows[0].get("photo_url") if rows else None
+
+                    photo_url = upload_room_photo(db, room_photo_bucket, str(room_id), photo_file)
+                    if photo_url:
+                        delete_room_photo_safe(db, room_photo_bucket, old_photo)
+                        payload["photo_url"] = photo_url
 
                     db.table("rooms").update(payload).eq("id", room_id).execute()
                     sync_room_status_from_tenancies(db, room_id)
@@ -510,13 +558,7 @@ def _create_app() -> Flask:
 
             try:
                 room_rows = (
-                    db.table("rooms")
-                    .select("id, name, price")
-                    .eq("id", room_id)
-                    .limit(1)
-                    .execute()
-                    .data
-                    or []
+                    db.table("rooms").select("id, name, price").eq("id", room_id).limit(1).execute().data or []
                 )
                 if not room_rows:
                     flash("Kamar tidak ditemukan.", "error")
@@ -528,13 +570,7 @@ def _create_app() -> Flask:
                 deposit = float(request.form.get("deposit") or 0)
 
                 existing_tenants = (
-                    db.table("tenants")
-                    .select("id, auth_user_id")
-                    .eq("email", email)
-                    .limit(1)
-                    .execute()
-                    .data
-                    or []
+                    db.table("tenants").select("id, auth_user_id").eq("email", email).limit(1).execute().data or []
                 )
                 existing_auth_id = existing_tenants[0].get("auth_user_id") if existing_tenants else None
                 auth_user_id = upsert_auth_user_and_password(db, email, password, full_name, existing_auth_id)
@@ -629,7 +665,7 @@ def _create_app() -> Flask:
                 f"Password: {tenant.get('initial_password') or '-'}\n"
                 f"Kamar: {room.get('name') or '-'}"
             )
-            t["wa_cred_link"] = build_wa_link(tenant.get("phone"), msg)
+            t["wa_cred_link"] = build_wa_link(tenant.get("phone"), msg, owner_wa_default)
         return render_template("tenants.html", tenancies=tenancies)
 
     @app.route("/owner/tenants/<tenant_id>/checkout", methods=["POST"])
@@ -653,7 +689,6 @@ def _create_app() -> Flask:
 
             room_ids = {t.get("room_id") for t in tenancies if t.get("room_id")}
 
-            # Akhiri tenancy aktif agar kamar tidak lagi tercatat terisi
             if tenancy_id:
                 db.table("tenancies").update(
                     {"status": "ended", "end_date": date.today().isoformat()}
@@ -663,14 +698,10 @@ def _create_app() -> Flask:
                     {"status": "ended", "end_date": date.today().isoformat()}
                 ).eq("tenant_id", tenant_id).eq("status", "active").execute()
 
-            # Hapus akun Supabase Auth
-            _, auth_warning = delete_auth_user_safe(
-                db, tenant.get("auth_user_id"), tenant.get("email")
-            )
+            _, auth_warning = delete_auth_user_safe(db, tenant.get("auth_user_id"), tenant.get("email"))
             if auth_warning:
                 flash(auth_warning, "warning")
 
-            # Hapus atau nonaktifkan record penghuni
             if hard_delete:
                 db.table("tenants").delete().eq("id", tenant_id).execute()
             else:
@@ -678,7 +709,6 @@ def _create_app() -> Flask:
                     {"status": "inactive", "auth_user_id": None, "initial_password": None}
                 ).eq("id", tenant_id).execute()
 
-            # Sinkronkan status kamar terkait
             for rid in room_ids:
                 sync_room_status_from_tenancies(db, rid)
 
@@ -783,7 +813,7 @@ def _create_app() -> Flask:
                 f"{room.get('name') or '-'} sebesar Rp {float(inv.get('amount') or 0):,.0f} "
                 f"jatuh tempo {inv.get('due_date') or '-'}."
             )
-            item["wa_link"] = build_wa_link(tenant.get("phone"), msg)
+            item["wa_link"] = build_wa_link(tenant.get("phone"), msg, owner_wa_default)
             enriched.append(item)
         return render_template("payments.html", invoices=enriched)
 
@@ -868,9 +898,7 @@ def _create_app() -> Flask:
 
         try:
             auth_client = get_auth_client()
-            verify_res = auth_client.auth.sign_in_with_password(
-                {"email": email, "password": current_password}
-            )
+            verify_res = auth_client.auth.sign_in_with_password({"email": email, "password": current_password})
             if not getattr(verify_res, "user", None):
                 flash("Password lama salah.", "error")
                 return redirect(url_for("tenant_dashboard"))
@@ -889,14 +917,14 @@ def _create_app() -> Flask:
     @role_required("tenant")
     def tenant_rooms():
         db = get_admin_client()
-        owner_wa = fetch_owner_phone(db)
+        owner_wa = fetch_owner_phone(db, owner_wa_default)
         rooms = db.table("rooms").select("*").order("name").execute().data or []
         for r in rooms:
             msg = (
                 f"Halo Pemilik, saya tertarik menyewa kamar {r.get('name')} "
                 f"({r.get('category')}, Rp {float(r.get('price') or 0):,.0f}/bln)."
             )
-            r["wa_booking_link"] = build_wa_link(owner_wa, msg)
+            r["wa_booking_link"] = build_wa_link(owner_wa, msg, owner_wa_default)
         return render_template("rooms.html", rooms=rooms)
 
     @app.route("/tenant/maintenance", methods=["GET", "POST"])
@@ -987,3 +1015,6 @@ def _create_app() -> Flask:
 
 
 app = _create_app()
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=5000, debug=True)

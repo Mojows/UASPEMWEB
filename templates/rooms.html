@@ -1,12 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Kelola Kamar{% endblock %}
+{% block title %}Kelola Kamar & Fasilitas{% endblock %}
 {% block content %}
   <div class="space-y-4">
     <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 class="font-semibold text-lg text-slate-900">Kelola Kamar Kost</h1>
-          <p class="text-xs text-slate-500">Kamar yang masih ditempati penghuni aktif tidak bisa diubah menjadi kosong.</p>
+          <h1 class="font-semibold text-lg text-slate-900">Kelola Kamar &amp; Fasilitas Kost</h1>
+          <p class="text-xs text-slate-500">
+            Kamar dengan penghuni aktif tidak bisa diubah menjadi kosong atau dihapus. Foto dan fasilitas otomatis tampil di landing page.
+          </p>
         </div>
         <a href="{{ url_for('owner_checkin') }}"
            class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-3.5 py-2 text-xs font-medium">
@@ -17,29 +19,83 @@
       {% if session.get('user', {}).get('role') == 'owner' %}
         <form method="POST"
               action="{{ url_for('owner_rooms') }}"
-              class="grid grid-cols-1 md:grid-cols-6 gap-2.5 pt-2 border-t border-slate-100">
+              enctype="multipart/form-data"
+              class="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-900">Tambah Kamar Baru</h2>
+              <p class="text-xs text-slate-500">
+                Pisahkan fasilitas dengan koma (contoh: <em>AC, KM dalam, kasur springbed, meja belajar, jendela</em>).
+              </p>
+            </div>
+            <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">
+              Format: JPG, PNG, WEBP · Maks 5 MB
+            </span>
+          </div>
+
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="action" value="create">
-          <input type="text" name="name" required placeholder="Nama kamar (mis. A-01)"
-                 class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
-          <select name="category"
-                  class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
-            <option value="biasa">biasa</option>
-            <option value="eksklusif">eksklusif</option>
-          </select>
-          <input type="number" name="price" min="0" step="1000" required placeholder="Harga / bulan"
-                 class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
-          <select name="status"
-                  class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
-            <option value="available">kosong</option>
-            <option value="maintenance">maintenance</option>
-          </select>
-          <input type="text" name="notes" placeholder="Catatan (opsional)"
-                 class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
-          <button type="submit"
-                  class="rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 text-xs font-medium">
-            + Tambah Kamar
-          </button>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">Nama / Kode Kamar</label>
+              <input type="text" name="name" required placeholder="Contoh: A-01"
+                     class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:border-sky-600">
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">Kategori</label>
+              <select name="category"
+                      class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:border-sky-600">
+                <option value="biasa">biasa</option>
+                <option value="eksklusif">eksklusif</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">Harga / Bulan (Rp)</label>
+              <input type="number" name="price" min="0" step="1000" required placeholder="Contoh: 1200000"
+                     class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:border-sky-600">
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">Status Awal</label>
+              <select name="status"
+                      class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:border-sky-600">
+                <option value="available">kosong</option>
+                <option value="maintenance">maintenance</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+            <div class="lg:col-span-6">
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">
+                Fasilitas &amp; Kondisi Kamar
+              </label>
+              <input type="text" name="notes"
+                     placeholder="Contoh: AC, KM dalam, kasur, lemari, ventilasi bagus"
+                     class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:border-sky-600">
+            </div>
+
+            <div class="lg:col-span-4">
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">
+                Foto Kamar &amp; Fasilitas (Opsional)
+              </label>
+              <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"
+                     data-photo-input data-preview-target="create-photo-preview"
+                     class="block w-full rounded-lg border border-slate-300 bg-white text-xs text-slate-600 file:mr-3 file:border-0 file:bg-sky-50 file:px-3 file:py-2 file:text-xs file:font-medium file:text-sky-700 hover:file:bg-sky-100">
+              <p class="text-[11px] text-slate-500 mt-1">
+                Gunakan foto terang agar kondisi kamar &amp; KM terlihat jelas.
+              </p>
+            </div>
+
+            <div class="lg:col-span-2 flex flex-col justify-end h-full gap-2">
+              <img id="create-photo-preview" alt="Preview foto kamar baru"
+                   class="hidden w-full h-16 object-cover rounded-lg border border-slate-200 bg-white">
+              <button type="submit"
+                      class="w-full rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 text-xs font-medium">
+                + Tambah Kamar
+              </button>
+            </div>
+          </div>
         </form>
       {% endif %}
 
@@ -50,8 +106,8 @@
               <th class="py-2.5 pr-3">Kamar</th>
               <th class="py-2.5 pr-3">Kategori &amp; Harga</th>
               <th class="py-2.5 pr-3">Status</th>
-              <th class="py-2.5 pr-3">Catatan</th>
-              <th class="py-2.5">Aksi</th>
+              <th class="py-2.5 pr-3">Foto &amp; Fasilitas Saat Ini</th>
+              <th class="py-2.5">Edit Data, Foto &amp; Hapus</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
@@ -78,57 +134,103 @@
                     <span class="inline-block rounded-lg bg-emerald-100 text-emerald-800 px-2 py-1 font-medium">Kosong</span>
                   {% endif %}
                 </td>
-                <td class="py-3 pr-3 text-xs text-slate-600">
-                  {{ r.notes or '-' }}
+                <td class="py-3 pr-3 text-xs text-slate-600 space-y-1.5 min-w-[180px]">
+                  {% if r.photo_url %}
+                    <img src="{{ r.photo_url }}" alt="Foto {{ r.name }}"
+                         class="w-28 h-20 object-cover rounded-lg border border-slate-200 bg-slate-100">
+                    {% if session.get('user', {}).get('role') == 'owner' %}
+                      <form method="POST" action="{{ url_for('owner_rooms') }}"
+                            onsubmit="return confirm('Hapus foto kamar {{ r.name }}?');">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="action" value="remove_photo">
+                        <input type="hidden" name="room_id" value="{{ r.id }}">
+                        <button type="submit"
+                                class="text-[11px] font-medium text-rose-600 hover:underline">
+                          Hapus Foto
+                        </button>
+                      </form>
+                    {% endif %}
+                  {% else %}
+                    <div class="w-28 h-20 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-[11px] text-slate-400 text-center px-2">
+                      Belum ada foto
+                    </div>
+                  {% endif %}
+                  <div class="leading-relaxed">{{ r.notes or 'Fasilitas belum diisi.' }}</div>
                 </td>
                 <td class="py-3">
                   {% if session.get('user', {}).get('role') == 'owner' %}
-                    <form method="POST" action="{{ url_for('owner_rooms') }}" class="space-y-1.5">
-                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                      <input type="hidden" name="action" value="update">
-                      <input type="hidden" name="room_id" value="{{ r.id }}">
+                    <div class="space-y-2 min-w-[300px]">
+                      <form method="POST" action="{{ url_for('owner_rooms') }}" enctype="multipart/form-data" class="space-y-2">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="action" value="update">
+                        <input type="hidden" name="room_id" value="{{ r.id }}">
 
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <input type="text" name="name" value="{{ r.name }}" required
-                               class="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
-                        <input type="number" name="price" value="{{ r.price or 0 }}" min="0" step="1000" required
-                               class="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
-                        <select name="category"
-                                class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
-                          <option value="biasa" {% if r.category == 'biasa' %}selected{% endif %}>biasa</option>
-                          <option value="eksklusif" {% if r.category == 'eksklusif' %}selected{% endif %}>eksklusif</option>
-                        </select>
-                        <select name="status"
-                                class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
-                          <option value="available"
-                                  {% if r.status == 'available' and not r.has_active_tenant %}selected{% endif %}
-                                  {% if r.has_active_tenant %}disabled{% endif %}>
-                            kosong
-                          </option>
-                          <option value="occupied" {% if r.status == 'occupied' or r.has_active_tenant %}selected{% endif %}>
-                            terisi
-                          </option>
-                          <option value="maintenance" {% if r.status == 'maintenance' %}selected{% endif %}>
-                            maintenance
-                          </option>
-                        </select>
-                      </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <input type="text" name="name" value="{{ r.name }}" required
+                                 class="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                          <input type="number" name="price" value="{{ r.price or 0 }}" min="0" step="1000" required
+                                 class="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                          <select name="category"
+                                  class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                            <option value="biasa" {% if r.category == 'biasa' %}selected{% endif %}>biasa</option>
+                            <option value="eksklusif" {% if r.category == 'eksklusif' %}selected{% endif %}>eksklusif</option>
+                          </select>
+                          <select name="status"
+                                  class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                            <option value="available"
+                                    {% if r.status == 'available' and not r.has_active_tenant %}selected{% endif %}
+                                    {% if r.has_active_tenant %}disabled{% endif %}>
+                              kosong
+                            </option>
+                            <option value="occupied" {% if r.status == 'occupied' or r.has_active_tenant %}selected{% endif %}>
+                              terisi
+                            </option>
+                            <option value="maintenance" {% if r.status == 'maintenance' %}selected{% endif %}>
+                              maintenance
+                            </option>
+                          </select>
+                        </div>
 
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <input type="text" name="notes" value="{{ r.notes or '' }}" placeholder="Catatan"
-                               class="w-52 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
-                        <button type="submit"
-                                class="rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 text-xs font-medium">
-                          Simpan
-                        </button>
+                        <input type="text" name="notes" value="{{ r.notes or '' }}"
+                               placeholder="Fasilitas (pisah koma: AC, KM dalam, kasur)"
+                               class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+
+                        <div class="flex flex-wrap items-center gap-2">
+                          <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"
+                                 data-photo-input data-preview-target="preview-{{ r.id }}"
+                                 class="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white text-[11px] text-slate-600 file:mr-2 file:border-0 file:bg-slate-100 file:px-2.5 file:py-1.5 file:text-[11px] file:font-medium file:text-slate-700 hover:file:bg-slate-200">
+                          <img id="preview-{{ r.id }}" alt="Preview baru {{ r.name }}"
+                               class="hidden w-12 h-9 object-cover rounded border border-slate-200">
+                          <button type="submit"
+                                  class="rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 text-xs font-medium">
+                            Simpan
+                          </button>
+                        </div>
+                      </form>
+
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                        <p class="text-[11px] text-slate-500">
+                          Kosongkan file jika tidak ingin mengganti foto.
+                        </p>
+                        <form method="POST" action="{{ url_for('owner_rooms') }}"
+                              onsubmit="return confirm('Hapus kamar {{ r.name }} secara permanen?');">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <input type="hidden" name="action" value="delete">
+                          <input type="hidden" name="room_id" value="{{ r.id }}">
+                          <button type="submit"
+                                  {% if r.has_active_tenant %}disabled{% endif %}
+                                  class="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-700 px-2.5 py-1 text-xs font-medium">
+                            Hapus Kamar
+                          </button>
+                        </form>
                       </div>
 
                       {% if r.has_active_tenant %}
                         <p class="text-[11px] text-amber-700">
-                          Checkout &amp; hapus akun penghuni dulu sebelum mengosongkan kamar.
+                          Checkout &amp; hapus akun penghuni dulu sebelum mengosongkan atau menghapus kamar.
                         </p>
                       {% endif %}
-                    </form>
+                    </div>
                   {% elif r.wa_booking_link %}
                     <a href="{{ r.wa_booking_link }}" target="_blank" rel="noopener"
                        class="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-medium">
@@ -149,4 +251,26 @@
       </div>
     </div>
   </div>
+
+  <script>
+    document.querySelectorAll('input[type="file"][data-photo-input]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const targetId = input.getAttribute('data-preview-target');
+        const preview = targetId ? document.getElementById(targetId) : null;
+        const file = input.files && input.files[0];
+        if (!preview) return;
+        if (!file) {
+          preview.src = '';
+          preview.classList.add('hidden');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          preview.src = e.target.result;
+          preview.classList.remove('hidden');
+        };
+        reader.readAsDataURL(file);
+      });
+    });
+  </script>
 {% endblock %}

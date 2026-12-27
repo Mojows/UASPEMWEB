@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ profile.name }} - Ketersediaan Kamar &amp; Fasilitas</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+  <header class="bg-white border-b border-sky-100 sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <a href="{{ url_for('index') }}" class="font-bold text-base text-slate-900">
+        {{ profile.name }}
+      </a>
+      <div class="flex items-center gap-2">
+        <a href="{{ url_for('login_tenant') }}"
+           class="rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 px-3.5 py-2 text-xs font-semibold">
+          Login Penghuni
+        </a>
+        <a href="{{ url_for('login_owner') }}"
+           class="rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-3.5 py-2 text-xs font-semibold">
+          Login Pemilik
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+    <section class="bg-white border border-sky-100 rounded-2xl p-6 shadow-sm space-y-2">
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 border border-sky-200 font-medium">
+          {{ profile.address }}
+        </span>
+        <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+          Kondisi &amp; Stok Real-time
+        </span>
+      </div>
+      <h1 class="text-2xl font-bold text-slate-900">{{ profile.name }}</h1>
+      <p class="text-sm text-slate-600 max-w-2xl">{{ profile.tagline }}</p>
+    </section>
+
+    <section class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div class="bg-white border border-sky-100 rounded-2xl p-4 shadow-sm">
+        <div class="text-xs text-slate-500">Total Kamar</div>
+        <div class="text-2xl font-bold text-slate-900 mt-1">{{ rooms|length }}</div>
+      </div>
+      <div class="bg-white border border-sky-100 rounded-2xl p-4 shadow-sm">
+        <div class="text-xs text-slate-500">Kamar Kosong</div>
+        <div class="text-2xl font-bold text-emerald-700 mt-1">{{ available_count }}</div>
+      </div>
+      <div class="bg-white border border-sky-100 rounded-2xl p-4 shadow-sm">
+        <div class="text-xs text-slate-500">Terisi / Maintenance</div>
+        <div class="text-2xl font-bold text-amber-700 mt-1">{{ occupied_count }}</div>
+      </div>
+    </section>
+
+    <section class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
+      <h2 class="font-semibold text-base text-slate-900">Fasilitas Bersama Kost</h2>
+      <div class="flex flex-wrap gap-2">
+        {% for f in profile.facilities %}
+          <span class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-medium">
+            {{ f }}
+          </span>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="font-semibold text-base text-slate-900">Daftar Kamar, Fasilitas &amp; Foto</h2>
+          <p class="text-xs text-slate-500">Diperbarui langsung oleh pemilik kost dari panel kelola kamar.</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {% for r in rooms %}
+          {% set raw_notes = (r.notes or '').replace(';', ',') %}
+          {% set room_facilities = raw_notes.split(',') if raw_notes else [] %}
+          <div class="border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between bg-white">
+            <div class="space-y-3">
+              {% if r.photo_url %}
+                <img src="{{ r.photo_url }}" alt="Foto {{ r.name }}" class="w-full h-44 object-cover bg-slate-100">
+              {% else %}
+                <div class="w-full h-44 bg-slate-100 flex items-center justify-center text-xs text-slate-400">
+                  Foto kamar belum diunggah
+                </div>
+              {% endif %}
+
+              <div class="px-4 space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 class="font-semibold text-slate-900">{{ r.name }}</h3>
+                    <p class="text-xs text-slate-500 capitalize">
+                      {{ r.category }} · Rp {{ "{:,.0f}".format(r.price or 0) }}/bln
+                    </p>
+                  </div>
+                  {% if r.is_available %}
+                    <span class="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-medium">Kosong</span>
+                  {% elif r.status == 'maintenance' %}
+                    <span class="px-2 py-1 rounded-lg bg-rose-100 text-rose-800 text-xs font-medium">Maintenance</span>
+                  {% else %}
+                    <span class="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 text-xs font-medium">Terisi</span>
+                  {% endif %}
+                </div>
+
+                {% if room_facilities %}
+                  <div class="flex flex-wrap gap-1.5">
+                    {% for item in room_facilities %}
+                      {% set label = item.strip() %}
+                      {% if label %}
+                        <span class="px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-100 text-[11px]">
+                          {{ label }}
+                        </span>
+                      {% endif %}
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <p class="text-xs text-slate-500">Fasilitas standar kamar kost.</p>
+                {% endif %}
+              </div>
+            </div>
+
+            <div class="p-4 pt-3">
+              {% if r.is_available and r.wa_booking_link %}
+                <a href="{{ r.wa_booking_link }}" target="_blank" rel="noopener"
+                   class="block text-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white py-2 text-xs font-medium">
+                  Tanya / Booking via WA
+                </a>
+              {% else %}
+                <div class="text-center rounded-lg bg-slate-100 text-slate-500 py-2 text-xs font-medium">
+                  {% if r.status == 'maintenance' %}Sedang Perbaikan{% else %}Sudah Ditempati{% endif %}
+                </div>
+              {% endif %}
+            </div>
+          </div>
+        {% else %}
+          <p class="text-xs text-slate-500 col-span-full">Belum ada data kamar.</p>
+        {% endfor %}
+      </div>
+    </section>
+  </main>
+</body>
+</html>
