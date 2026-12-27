@@ -55,6 +55,15 @@
         Masuk
       </button>
     </form>
+
+    {% if login_role == "tenant" and owner_wa_link %}
+      <div class="pt-3 border-t border-slate-100 text-center">
+        <a href="{{ owner_wa_link }}" target="_blank" rel="noopener"
+           class="text-xs font-medium text-emerald-600 hover:text-emerald-700 underline">
+          Lupa password? Hubungi Pemilik Kost via WhatsApp
+        </a>
+      </div>
+    {% endif %}
   </div>
 </body>
 </html>

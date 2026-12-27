@@ -1,33 +1,115 @@
 {% extends "base.html" %}
 {% block title %}Check-in & Buat Akun Penghuni{% endblock %}
 {% block content %}
-  <div class="bg-white border border-sky-100 rounded-2xl p-5 max-w-2xl shadow-sm">
-    <h1 class="font-semibold text-lg mb-4">Check-in Penghuni Baru</h1>
-    <form method="POST" class="space-y-3">
+  <div class="bg-white border border-sky-100 rounded-2xl p-5 max-w-2xl shadow-sm space-y-4">
+    <div>
+      <h1 class="font-semibold text-lg text-slate-900">Check-in Penghuni Baru</h1>
+      <p class="text-xs text-slate-500 mt-0.5">
+        Sekaligus membuat akun login penghuni, mengunci kamar, dan menerbitkan tagihan awal.
+      </p>
+    </div>
+
+    <form method="POST" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <input type="text" name="full_name" placeholder="Nama lengkap penghuni" required class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <input type="email" name="email" placeholder="Email login penghuni" required class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <input type="text" name="phone" placeholder="No. WA (08xxxx)" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <input type="password" name="password" placeholder="Password awal (opsional, auto-generate)" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <select name="room_id" required class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-          <option value="">Pilih kamar kosong</option>
-          {% for r in rooms %}
-            <option value="{{ r.id }}">{{ r.name }} ({{ r.category }} - Rp {{ "{:,.0f}".format(r.price or 0).replace(",", ".") }})</option>
-          {% endfor %}
-        </select>
-        <input type="date" name="end_date" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <input type="number" name="amount" placeholder="Nominal tagihan awal (kosong = harga kamar)" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <input type="number" name="deposit" placeholder="Deposit" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <input type="text" name="emergency_contact" placeholder="Kontak darurat" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <select name="payment_status" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-          <option value="unpaid">Belum Lunas</option>
-          <option value="paid">Lunas</option>
-        </select>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Nama Lengkap Penghuni</label>
+          <input type="text" name="full_name" placeholder="Contoh: Budi Santoso" required
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Email Login Penghuni</label>
+          <input type="email" name="email" placeholder="Contoh: budi@email.com" required
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">No. WhatsApp Penghuni</label>
+          <input type="text" name="phone" placeholder="Contoh: 081234567890"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Password Awal Login</label>
+          <div class="relative">
+            <input id="checkin-password" type="password" name="password" minlength="6"
+                   placeholder="Min. 6 karakter (kosongkan = auto)"
+                   class="w-full rounded-xl border border-slate-300 px-3 py-2 pr-14 text-sm focus:outline-none focus:border-sky-600">
+            <button type="button" onclick="toggleCheckinPassword()"
+                    class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-sky-700 font-medium">
+              Lihat
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-1">
+            Kosongkan agar sistem membuat sandi <span class="font-mono">kost-xxxx</span> yang bisa dilihat &amp; dikirim via WA di daftar penghuni.
+          </p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Pilih Kamar Kosong</label>
+          <select name="room_id" required
+                  class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-sky-600">
+            <option value="">Pilih kamar kosong</option>
+            {% for r in rooms %}
+              <option value="{{ r.id }}">
+                {{ r.name }} ({{ r.category }} - Rp {{ "{:,.0f}".format(r.price or 0).replace(",", ".") }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Jatuh Tempo Tagihan Pertama / Akhir Periode</label>
+          <input type="date" name="due_date" value="{{ default_due_date or '' }}"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+          <p class="text-[11px] text-slate-500 mt-1">
+            Dipakai sebagai tanggal jatuh tempo invoice awal sekaligus perkiraan akhir kontrak sewa periode ini.
+          </p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Nominal Tagihan Awal (Rp)</label>
+          <input type="number" name="amount" min="0" step="1000"
+                 placeholder="Kosongkan = ikut harga kamar"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Deposit Jaminan (Rp)</label>
+          <input type="number" name="deposit" min="0" step="1000" placeholder="0"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Kontak Darurat</label>
+          <input type="text" name="emergency_contact" placeholder="Nama & no. HP keluarga"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Status Pembayaran Awal</label>
+          <select name="payment_status"
+                  class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-sky-600">
+            <option value="unpaid">Belum Lunas</option>
+            <option value="paid">Lunas</option>
+          </select>
+        </div>
       </div>
-      <button type="submit" class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-4 py-2.5 text-sm font-medium">
-        Buat Akun & Proses Check-in
+
+      <button type="submit"
+              class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-4 py-2.5 text-sm font-medium transition">
+        Buat Akun &amp; Proses Check-in
       </button>
     </form>
   </div>
+
+  <script>
+    function toggleCheckinPassword() {
+      const input = document.getElementById("checkin-password");
+      if (!input) return;
+      input.type = input.type === "password" ? "text" : "password";
+    }
+  </script>
 {% endblock %}
