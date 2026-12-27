@@ -1,133 +1,152 @@
-<!DOCTYPE html>
-<html lang="id">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Kelola Kamar - Kost Management</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-950 text-slate-100 min-h-screen">
-  <div class="max-w-6xl mx-auto px-4 py-8">
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
-      <div>
-        <h1 class="text-2xl font-bold">Kelola Kamar</h1>
-        <p class="text-sm text-slate-400">Kamar yang masih ditempati penghuni aktif tidak bisa dipaksa menjadi kosong.</p>
-      </div>
-      <div class="flex items-center gap-2">
-        <a href="{{ url_for('owner_dashboard') }}" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm">Dashboard</a>
-        <a href="{{ url_for('owner_tenants') }}" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm">Penghuni</a>
-        <a href="{{ url_for('owner_checkin') }}" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-medium">+ Check-in</a>
-      </div>
-    </div>
-
-    {% with messages = get_flashed_messages(with_categories=true) %}
-      {% if messages %}
-        <div class="space-y-2 mb-6">
-          {% for category, message in messages %}
-            <div class="px-4 py-3 rounded-lg text-sm border {% if category == 'success' %}bg-emerald-950/60 border-emerald-700 text-emerald-200{% elif category == 'warning' %}bg-amber-950/60 border-amber-700 text-amber-200{% else %}bg-rose-950/60 border-rose-700 text-rose-200{% endif %}">
-              {{ message }}
-            </div>
-          {% endfor %}
+{% extends "base.html" %}
+{% block title %}Kelola Kamar{% endblock %}
+{% block content %}
+  <div class="space-y-4">
+    <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 class="font-semibold text-lg text-slate-900">Kelola Kamar Kost</h1>
+          <p class="text-xs text-slate-500">Kamar yang masih ditempati penghuni aktif tidak bisa diubah menjadi kosong.</p>
         </div>
+        <a href="{{ url_for('owner_checkin') }}"
+           class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-3.5 py-2 text-xs font-medium">
+          + Check-in Penghuni
+        </a>
+      </div>
+
+      {% if session.get('user', {}).get('role') == 'owner' %}
+        <form method="POST"
+              action="{{ url_for('owner_rooms') }}"
+              class="grid grid-cols-1 md:grid-cols-6 gap-2.5 pt-2 border-t border-slate-100">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="create">
+          <input type="text" name="name" required placeholder="Nama kamar (mis. A-01)"
+                 class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
+          <select name="category"
+                  class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
+            <option value="biasa">biasa</option>
+            <option value="eksklusif">eksklusif</option>
+          </select>
+          <input type="number" name="price" min="0" step="1000" required placeholder="Harga / bulan"
+                 class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
+          <select name="status"
+                  class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
+            <option value="available">kosong</option>
+            <option value="maintenance">maintenance</option>
+          </select>
+          <input type="text" name="notes" placeholder="Catatan (opsional)"
+                 class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-sky-600">
+          <button type="submit"
+                  class="rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 text-xs font-medium">
+            + Tambah Kamar
+          </button>
+        </form>
       {% endif %}
-    {% endwith %}
 
-    {% if session.get('user', {}).get('role') == 'owner' %}
-      <form
-        action="{{ url_for('owner_rooms') }}"
-        method="POST"
-        class="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-6 grid grid-cols-1 md:grid-cols-6 gap-3"
-      >
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="create">
-        <input type="text" name="name" placeholder="Nama kamar (mis. A-01)" required class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm">
-        <select name="category" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm">
-          <option value="biasa">biasa</option>
-          <option value="eksklusif">eksklusif</option>
-        </select>
-        <input type="number" name="price" min="0" step="1000" placeholder="Harga/bln" required class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm">
-        <select name="status" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm">
-          <option value="available">kosong (available)</option>
-          <option value="maintenance">maintenance</option>
-        </select>
-        <input type="text" name="notes" placeholder="Catatan" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm">
-        <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-medium">Tambah Kamar</button>
-      </form>
-    {% endif %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-slate-200 text-xs text-slate-500">
+              <th class="py-2.5 pr-3">Kamar</th>
+              <th class="py-2.5 pr-3">Kategori &amp; Harga</th>
+              <th class="py-2.5 pr-3">Status</th>
+              <th class="py-2.5 pr-3">Catatan</th>
+              <th class="py-2.5">Aksi</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for r in rooms %}
+              <tr class="align-top">
+                <td class="py-3 pr-3">
+                  <div class="font-medium text-slate-900">{{ r.name }}</div>
+                  {% if r.has_active_tenant %}
+                    <div class="text-xs text-amber-700">
+                      Ditempati: <span class="font-medium">{{ r.active_tenant_name or 'Penghuni Aktif' }}</span>
+                    </div>
+                  {% endif %}
+                </td>
+                <td class="py-3 pr-3 text-xs">
+                  <div class="font-medium text-slate-800 capitalize">{{ r.category }}</div>
+                  <div class="text-slate-500">Rp {{ "{:,.0f}".format(r.price or 0) }}/bln</div>
+                </td>
+                <td class="py-3 pr-3 text-xs">
+                  {% if r.has_active_tenant or r.status == 'occupied' %}
+                    <span class="inline-block rounded-lg bg-amber-100 text-amber-800 px-2 py-1 font-medium">Terisi</span>
+                  {% elif r.status == 'maintenance' %}
+                    <span class="inline-block rounded-lg bg-rose-100 text-rose-800 px-2 py-1 font-medium">Maintenance</span>
+                  {% else %}
+                    <span class="inline-block rounded-lg bg-emerald-100 text-emerald-800 px-2 py-1 font-medium">Kosong</span>
+                  {% endif %}
+                </td>
+                <td class="py-3 pr-3 text-xs text-slate-600">
+                  {{ r.notes or '-' }}
+                </td>
+                <td class="py-3">
+                  {% if session.get('user', {}).get('role') == 'owner' %}
+                    <form method="POST" action="{{ url_for('owner_rooms') }}" class="space-y-1.5">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <input type="hidden" name="action" value="update">
+                      <input type="hidden" name="room_id" value="{{ r.id }}">
 
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-      {% for r in rooms %}
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <h2 class="text-lg font-semibold">{{ r.name }}</h2>
-              <p class="text-xs text-slate-400">{{ r.category }} · Rp {{ "{:,.0f}".format(r.price or 0) }}/bln</p>
-            </div>
-            {% if r.has_active_tenant or r.status == 'occupied' %}
-              <span class="px-2 py-1 rounded text-xs bg-amber-900/70 text-amber-300">Terisi</span>
-            {% elif r.status == 'maintenance' %}
-              <span class="px-2 py-1 rounded text-xs bg-rose-900/70 text-rose-300">Maintenance</span>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <input type="text" name="name" value="{{ r.name }}" required
+                               class="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                        <input type="number" name="price" value="{{ r.price or 0 }}" min="0" step="1000" required
+                               class="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                        <select name="category"
+                                class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                          <option value="biasa" {% if r.category == 'biasa' %}selected{% endif %}>biasa</option>
+                          <option value="eksklusif" {% if r.category == 'eksklusif' %}selected{% endif %}>eksklusif</option>
+                        </select>
+                        <select name="status"
+                                class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                          <option value="available"
+                                  {% if r.status == 'available' and not r.has_active_tenant %}selected{% endif %}
+                                  {% if r.has_active_tenant %}disabled{% endif %}>
+                            kosong
+                          </option>
+                          <option value="occupied" {% if r.status == 'occupied' or r.has_active_tenant %}selected{% endif %}>
+                            terisi
+                          </option>
+                          <option value="maintenance" {% if r.status == 'maintenance' %}selected{% endif %}>
+                            maintenance
+                          </option>
+                        </select>
+                      </div>
+
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <input type="text" name="notes" value="{{ r.notes or '' }}" placeholder="Catatan"
+                               class="w-52 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
+                        <button type="submit"
+                                class="rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 text-xs font-medium">
+                          Simpan
+                        </button>
+                      </div>
+
+                      {% if r.has_active_tenant %}
+                        <p class="text-[11px] text-amber-700">
+                          Checkout &amp; hapus akun penghuni dulu sebelum mengosongkan kamar.
+                        </p>
+                      {% endif %}
+                    </form>
+                  {% elif r.wa_booking_link %}
+                    <a href="{{ r.wa_booking_link }}" target="_blank" rel="noopener"
+                       class="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-medium">
+                      Booking WA
+                    </a>
+                  {% endif %}
+                </td>
+              </tr>
             {% else %}
-              <span class="px-2 py-1 rounded text-xs bg-emerald-900/70 text-emerald-300">Kosong</span>
-            {% endif %}
-          </div>
-
-          {% if r.has_active_tenant %}
-            <p class="text-xs text-amber-200 bg-amber-950/50 border border-amber-800/60 rounded-lg px-3 py-2">
-              Ditempati oleh: <strong>{{ r.active_tenant_name or 'Penghuni Aktif' }}</strong>. Checkout &amp; hapus akun dulu sebelum mengosongkan kamar.
-            </p>
-          {% endif %}
-
-          {% if session.get('user', {}).get('role') == 'owner' %}
-            <form action="{{ url_for('owner_rooms') }}" method="POST" class="space-y-2 pt-2 border-t border-slate-800">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <input type="hidden" name="action" value="update">
-              <input type="hidden" name="room_id" value="{{ r.id }}">
-
-              <div class="grid grid-cols-2 gap-2">
-                <input type="text" name="name" value="{{ r.name }}" required class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs">
-                <input type="number" name="price" value="{{ r.price or 0 }}" min="0" step="1000" required class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs">
-              </div>
-
-              <div class="grid grid-cols-2 gap-2">
-                <select name="category" class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs">
-                  <option value="biasa" {% if r.category == 'biasa' %}selected{% endif %}>biasa</option>
-                  <option value="eksklusif" {% if r.category == 'eksklusif' %}selected{% endif %}>eksklusif</option>
-                </select>
-                <select name="status" class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs">
-                  <option value="available" {% if r.status == 'available' and not r.has_active_tenant %}selected{% endif %} {% if r.has_active_tenant %}disabled{% endif %}>
-                    kosong (available)
-                  </option>
-                  <option value="occupied" {% if r.status == 'occupied' or r.has_active_tenant %}selected{% endif %}>
-                    terisi (occupied)
-                  </option>
-                  <option value="maintenance" {% if r.status == 'maintenance' %}selected{% endif %}>
-                    maintenance
-                  </option>
-                </select>
-              </div>
-
-              <input type="text" name="notes" value="{{ r.notes or '' }}" placeholder="Catatan" class="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs">
-
-              <button type="submit" class="w-full py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-xs font-medium">
-                Simpan Perubahan
-              </button>
-            </form>
-          {% elif r.wa_booking_link %}
-            <a
-              href="{{ r.wa_booking_link }}"
-              target="_blank"
-              rel="noopener"
-              class="inline-block w-full text-center py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium"
-            >
-              Tanya / Booking via WA
-            </a>
-          {% endif %}
-        </div>
-      {% else %}
-        <div class="col-span-full text-center text-slate-400 py-8">Belum ada data kamar.</div>
-      {% endfor %}
+              <tr>
+                <td colspan="5" class="py-6 text-center text-xs text-slate-500">
+                  Belum ada data kamar.
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
-</body>
-</html>
+{% endblock %}
