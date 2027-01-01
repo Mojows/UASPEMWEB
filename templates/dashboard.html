@@ -1,113 +1,198 @@
 {% extends "base.html" %}
-{% block title %}{{ "Dashboard Penghuni" if tenancy is defined else "Dashboard Pemilik Kost" }}{% endblock %}
+{% block title %}Dashboard{% endblock %}
 {% block content %}
-  {% if tenancy is defined %}
-    <div class="space-y-5">
-      <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm">
-        <h1 class="font-semibold text-lg text-slate-900">Dashboard Penghuni</h1>
-        {% if tenancy %}
-          <p class="text-xs text-slate-600 mt-1">
-            Kamar aktif: <span class="font-semibold text-slate-900">{{ (tenancy.rooms or {}).name or '-' }}</span>
-            · Akhir periode: <span class="font-semibold text-slate-900">{{ tenancy.end_date or '-' }}</span>
-          </p>
-        {% else %}
-          <p class="text-xs text-slate-500 mt-1">Belum ada kontrak kamar aktif.</p>
-        {% endif %}
-      </div>
+  {% set role = session.get('user', {}).get('role') %}
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
-          <h2 class="font-semibold text-sm text-slate-900">Riwayat Tagihan</h2>
-          <div class="divide-y divide-slate-100 text-xs">
-            {% for inv in invoices or [] %}
-              <div class="py-2.5 flex items-center justify-between gap-2">
-                <div>
-                  <div class="font-medium text-slate-800">
-                    Rp {{ "{:,.0f}".format(inv.amount or 0).replace(",", ".") }}
-                  </div>
-                  <div class="text-slate-500">Jatuh tempo: {{ inv.due_date or '-' }}</div>
-                </div>
-                <span class="px-2.5 py-1 rounded-full font-medium capitalize
-                  {% if inv.status == 'paid' %}bg-emerald-50 text-emerald-700
-                  {% elif inv.status == 'pending' %}bg-amber-50 text-amber-700
-                  {% else %}bg-rose-50 text-rose-700{% endif %}">
-                  {{ inv.status }}
-                </span>
-              </div>
-            {% else %}
-              <div class="py-4 text-slate-500">Belum ada tagihan.</div>
-            {% endfor %}
-          </div>
-        </div>
-
-        <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
-          <h2 class="font-semibold text-sm text-slate-900">Ganti Password Akun</h2>
-          <form method="POST" action="{{ url_for('tenant_change_password') }}" class="space-y-2.5">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="password" name="current_password" required minlength="6"
-                   placeholder="Password saat ini"
-                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
-            <input type="password" name="new_password" required minlength="6"
-                   placeholder="Password baru (min. 6 karakter)"
-                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
-            <input type="password" name="confirm_password" required minlength="6"
-                   placeholder="Ulangi password baru"
-                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-sky-600">
-            <button type="submit"
-                    class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-4 py-2 text-sm font-medium transition">
-              Simpan Password Baru
-            </button>
-          </form>
-        </div>
-      </div>
-    </div>
-  {% else %}
+  {% if role == 'owner' %}
     <div class="space-y-5">
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="bg-white border border-sky-100 rounded-2xl p-4 shadow-sm">
           <div class="text-xs text-slate-500">Kamar Terisi</div>
-          <div class="text-2xl font-semibold text-slate-900 mt-1">{{ occupied_count or 0 }}</div>
+          <div class="text-2xl font-bold text-slate-900 mt-1">{{ occupied_count or 0 }}</div>
         </div>
         <div class="bg-white border border-sky-100 rounded-2xl p-4 shadow-sm">
           <div class="text-xs text-slate-500">Kamar Kosong</div>
-          <div class="text-2xl font-semibold text-slate-900 mt-1">{{ available_count or 0 }}</div>
+          <div class="text-2xl font-bold text-emerald-700 mt-1">{{ available_count or 0 }}</div>
         </div>
         <div class="bg-white border border-sky-100 rounded-2xl p-4 shadow-sm">
-          <div class="text-xs text-slate-500">Pemasukan Lunas</div>
-          <div class="text-2xl font-semibold text-emerald-700 mt-1">
-            Rp {{ "{:,.0f}".format(total_income or 0).replace(",", ".") }}
+          <div class="text-xs text-slate-500">Total Pemasukan</div>
+          <div class="text-2xl font-bold text-sky-700 mt-1">
+            Rp {{ "{:,.0f}".format(total_income or 0) }}
           </div>
         </div>
         <div class="bg-white border border-sky-100 rounded-2xl p-4 shadow-sm">
           <div class="text-xs text-slate-500">Laba Bersih</div>
-          <div class="text-2xl font-semibold text-sky-700 mt-1">
-            Rp {{ "{:,.0f}".format(net_profit or 0).replace(",", ".") }}
+          <div class="text-2xl font-bold {% if (net_profit or 0) >= 0 %}text-emerald-700{% else %}text-rose-700{% endif %} mt-1">
+            Rp {{ "{:,.0f}".format(net_profit or 0) }}
+          </div>
+          <div class="text-[11px] text-slate-400 mt-0.5">
+            Pengeluaran: Rp {{ "{:,.0f}".format(total_expenses or 0) }}
           </div>
         </div>
       </div>
 
-      <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm">
-        <h2 class="font-semibold text-sm text-slate-900 mb-3">Status Kamar</h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {% for r in rooms or [] %}
-            <div class="border border-slate-200 rounded-xl p-3.5">
-              <div class="flex items-center justify-between gap-2">
-                <div class="font-medium text-sm text-slate-900">{{ r.name }}</div>
-                <span class="text-[11px] px-2 py-0.5 rounded-full font-medium
-                  {% if r.is_occupied_live or r.status == 'occupied' %}bg-amber-50 text-amber-700
-                  {% elif r.status == 'available' %}bg-emerald-50 text-emerald-700
-                  {% else %}bg-slate-100 text-slate-600{% endif %}">
-                  {{ 'Terisi' if (r.is_occupied_live or r.status == 'occupied') else r.status }}
-                </span>
-              </div>
-              <div class="text-xs text-slate-500 mt-1">
-                {{ r.tenant_name or 'Belum ada penghuni' }}
+      <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 class="font-semibold text-base text-slate-900">Ringkasan Kamar</h1>
+            <p class="text-xs text-slate-500">Status terisi otomatis sinkron dengan tenansi aktif.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <a href="{{ url_for('owner_rooms') }}"
+               class="rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 px-3 py-1.5 text-xs font-medium">
+              Kelola Kamar
+            </a>
+            <a href="{{ url_for('owner_checkin') }}"
+               class="rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 text-xs font-medium">
+              + Check-in
+            </a>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-slate-200 text-xs text-slate-500">
+                <th class="py-2 pr-3">Kamar</th>
+                <th class="py-2 pr-3">Kategori</th>
+                <th class="py-2 pr-3">Harga/Bln</th>
+                <th class="py-2 pr-3">Status</th>
+                <th class="py-2">Penghuni</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              {% for r in rooms %}
+                <tr>
+                  <td class="py-2.5 pr-3 font-medium text-slate-900">{{ r.name }}</td>
+                  <td class="py-2.5 pr-3 text-xs capitalize text-slate-600">{{ r.category }}</td>
+                  <td class="py-2.5 pr-3 text-xs text-slate-700">Rp {{ "{:,.0f}".format(r.price or 0) }}</td>
+                  <td class="py-2.5 pr-3 text-xs">
+                    {% if r.is_occupied_live or r.status == 'occupied' %}
+                      <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-800 font-medium">Terisi</span>
+                    {% elif r.status == 'maintenance' %}
+                      <span class="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-800 font-medium">Maintenance</span>
+                    {% else %}
+                      <span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 font-medium">Kosong</span>
+                    {% endif %}
+                  </td>
+                  <td class="py-2.5 text-xs text-slate-600">{{ r.tenant_name or '-' }}</td>
+                </tr>
+              {% else %}
+                <tr>
+                  <td colspan="5" class="py-4 text-center text-xs text-slate-500">Belum ada kamar.</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <section class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-semibold text-base text-slate-900">Preview Landing Page (Real-time)</h2>
+            <p class="text-xs text-slate-500">
+              Tampilan publik yang dilihat calon penghuni setelah kamu mengubah kamar, harga, atau foto.
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button"
+                    onclick="document.getElementById('landing-live-frame').contentWindow.location.reload()"
+                    class="rounded-xl border border-slate-300 hover:bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
+              Refresh Preview
+            </button>
+            <a href="{{ url_for('index') }}" target="_blank" rel="noopener"
+               class="rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 text-xs font-medium">
+              Buka Tab Baru
+            </a>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 overflow-hidden bg-slate-100">
+          <iframe id="landing-live-frame"
+                  src="{{ url_for('index') }}"
+                  title="Preview Landing Page Kost"
+                  class="w-full h-[660px] bg-white"></iframe>
+        </div>
+      </section>
+    </div>
+  {% else %}
+    <div class="space-y-5">
+      <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
+        <h1 class="font-semibold text-lg text-slate-900">Dashboard Penghuni</h1>
+        {% if tenancy %}
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+              <div class="text-slate-500">Kamar Aktif</div>
+              <div class="font-semibold text-slate-900 text-sm mt-0.5">{{ (tenancy.rooms or {}).get('name') or '-' }}</div>
+            </div>
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+              <div class="text-slate-500">Harga / Bulan</div>
+              <div class="font-semibold text-slate-900 text-sm mt-0.5">
+                Rp {{ "{:,.0f}".format((tenancy.rooms or {}).get('price') or 0) }}
               </div>
             </div>
-          {% else %}
-            <div class="text-xs text-slate-500">Belum ada kamar.</div>
-          {% endfor %}
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+              <div class="text-slate-500">Jatuh Tempo / Akhir</div>
+              <div class="font-semibold text-slate-900 text-sm mt-0.5">{{ tenancy.end_date or '-' }}</div>
+            </div>
+          </div>
+        {% else %}
+          <p class="text-xs text-slate-500">Belum ada kontrak sewa aktif.</p>
+        {% endif %}
+      </div>
+
+      <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="font-semibold text-base text-slate-900">Tagihan Saya</h2>
+          <a href="{{ url_for('tenant_payments') }}"
+             class="rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 text-xs font-medium">
+            Bayar / Cicil Tagihan
+          </a>
         </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-slate-200 text-xs text-slate-500">
+                <th class="py-2 pr-3">Jatuh Tempo</th>
+                <th class="py-2 pr-3">Total</th>
+                <th class="py-2 pr-3">Terbayar</th>
+                <th class="py-2">Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              {% for inv in invoices %}
+                <tr>
+                  <td class="py-2.5 pr-3 text-xs">{{ inv.due_date or '-' }}</td>
+                  <td class="py-2.5 pr-3 text-xs">Rp {{ "{:,.0f}".format(inv.amount or 0) }}</td>
+                  <td class="py-2.5 pr-3 text-xs">Rp {{ "{:,.0f}".format(inv.paid_amount or 0) }}</td>
+                  <td class="py-2.5 text-xs capitalize">{{ inv.status }}</td>
+                </tr>
+              {% else %}
+                <tr>
+                  <td colspan="4" class="py-4 text-center text-xs text-slate-500">Belum ada tagihan.</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3 max-w-md">
+        <h2 class="font-semibold text-base text-slate-900">Ganti Password</h2>
+        <form method="POST" action="{{ url_for('tenant_change_password') }}" class="space-y-2.5">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="password" name="current_password" required placeholder="Password lama"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+          <input type="password" name="new_password" required minlength="6" placeholder="Password baru (min 6 karakter)"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+          <input type="password" name="confirm_password" required minlength="6" placeholder="Konfirmasi password baru"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+          <button type="submit"
+                  class="rounded-xl bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 text-xs font-medium">
+            Simpan Password
+          </button>
+        </form>
       </div>
     </div>
   {% endif %}

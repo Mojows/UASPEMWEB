@@ -380,31 +380,53 @@ def _create_app() -> Flask:
     @role_required("owner")
     def owner_dashboard():
         db = get_admin_client()
-        rooms = db.table("rooms").select("*").order("name").execute().data or []
+        profile = fetch_kost_profile(db)
+        owner_wa = fetch_owner_phone(db, owner_wa_default)
+        rooms = attach_room_photos(db, db.table("rooms").select("*").order("name").execute().data or [])
         active_tenancies = hydrate_tenancies(
             db, db.table("tenancies").select("*").eq("status", "active").execute().data or []
         )
         active_by_room = {t["room_id"]: t for t in active_tenancies if t.get("room_id")}
         occupied_count = 0
         available_count = 0
+        gallery = []
 
         for r in rooms:
             t = active_by_room.get(r["id"])
             r["is_occupied_live"] = bool(t)
             r["tenant_name"] = (t.get("tenants") or {}).get("full_name") if t else None
-            if r["is_occupied_live"] or r.get("status") == "occupied":
+            is_occupied = r["is_occupied_live"] or r.get("status") == "occupied"
+            is_available = (not is_occupied) and (r.get("status") == "available")
+            r["is_available"] = is_available
+            if is_occupied:
                 occupied_count += 1
-            elif r.get("status") == "available":
+            elif is_available:
                 available_count += 1
+            else:
+                occupied_count += 1
 
-        paid_invoices = db.table("invoices").select("amount").eq("status", "paid").execute().data or []
+            msg = (
+                f"Halo Pemilik {profile['name']}, saya berminat menyewa kamar {r.get('name')} "
+                f"({r.get('category')}, Rp {float(r.get('price') or 0):,.0f}/bln)."
+            )
+            r["wa_booking_link"] = build_wa_link(owner_wa, msg, owner_wa_default)
+            for p in r.get("photos") or []:
+                if p.get("photo_url"):
+                    gallery.append({"name": r.get("name"), "url": p["photo_url"], "notes": r.get("notes")})
+
+        paid_invoices = db.table("invoices").select("amount, paid_amount, status").execute().data or []
         expenses = db.table("expenses").select("amount").execute().data or []
-        total_income = sum(float(i.get("amount") or 0) for i in paid_invoices)
+        total_income = sum(
+            float(i.get("amount") or 0) if i.get("status") == "paid" else float(i.get("paid_amount") or 0)
+            for i in paid_invoices
+        )
         total_expenses = sum(float(e.get("amount") or 0) for e in expenses)
 
         return render_template(
             "dashboard.html",
+            profile=profile,
             rooms=rooms,
+            gallery=gallery,
             occupied_count=occupied_count,
             available_count=available_count,
             total_income=total_income,
@@ -922,9 +944,39 @@ def _create_app() -> Flask:
     @role_required("owner")
     def verify_invoice(invoice_id: str):
         db = get_admin_client()
+        mode = (request.form.get("mode") or "full").strip()
         try:
-            db.table("invoices").update({"status": "paid"}).eq("id", invoice_id).execute()
-            flash("Pembayaran diverifikasi (Lunas).", "success")
+            rows = (
+                db.table("invoices")
+                .select("id, amount, paid_amount, status")
+                .eq("id", invoice_id)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if not rows:
+                flash("Tagihan tidak ditemukan.", "error")
+                return redirect(url_for("owner_payments"))
+            inv = rows[0]
+            total_bill = float(inv.get("amount") or 0)
+            current_paid = float(inv.get("paid_amount") or 0)
+
+            try:
+                db.table("invoice_payments").update({"status": "verified"}).eq("invoice_id", invoice_id).eq(
+                    "status", "pending"
+                ).execute()
+            except Exception:
+                pass
+
+            if mode == "full" or current_paid >= total_bill:
+                new_paid = total_bill if total_bill > 0 else current_paid
+                db.table("invoices").update({"status": "paid", "paid_amount": new_paid}).eq("id", invoice_id).execute()
+                flash("Pembayaran diverifikasi (Lunas).", "success")
+            else:
+                db.table("invoices").update({"status": "partial"}).eq("id", invoice_id).execute()
+                sisa = max(total_bill - current_paid, 0)
+                flash(f"Cicilan diverifikasi. Sisa tagihan: Rp {sisa:,.0f}.", "success")
         except Exception as exc:
             flash(f"Gagal verifikasi: {exc}", "error")
         return redirect(url_for("owner_payments"))
@@ -1079,22 +1131,89 @@ def _create_app() -> Flask:
         if request.method == "POST":
             invoice_id = (request.form.get("invoice_id") or "").strip()
             file = request.files.get("proof")
+            amount_raw = (request.form.get("amount") or "").replace(".", "").replace(",", ".").strip()
+
             if not invoice_id or not file or not file.filename:
                 flash("Pilih tagihan dan file bukti pembayaran.", "error")
                 return redirect(url_for("tenant_payments"))
+
             try:
+                pay_amount = float(amount_raw)
+                if pay_amount <= 0:
+                    raise ValueError()
+            except ValueError:
+                flash("Nominal pembayaran/cicilan harus lebih dari 0.", "error")
+                return redirect(url_for("tenant_payments"))
+
+            try:
+                inv_rows = (
+                    db.table("invoices")
+                    .select("id, amount, paid_amount, status")
+                    .eq("id", invoice_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                if not inv_rows:
+                    flash("Tagihan tidak ditemukan.", "error")
+                    return redirect(url_for("tenant_payments"))
+                inv = inv_rows[0]
+                total_bill = float(inv.get("amount") or 0)
+                prev_paid = float(inv.get("paid_amount") or 0)
+                remaining = max(total_bill - prev_paid, 0)
+
+                if remaining > 0 and pay_amount > remaining * 1.05:
+                    flash(
+                        f"Nominal melebihi sisa tagihan (Rp {remaining:,.0f}). Sesuaikan dengan bukti transfer.",
+                        "error",
+                    )
+                    return redirect(url_for("tenant_payments"))
+
                 ext = os.path.splitext(file.filename)[1].lower() or ".jpg"
-                storage_path = f"{user.get('tenant_id')}/{invoice_id}{ext}"
+                unique_tag = secrets.token_hex(3)
+                storage_path = f"{user.get('tenant_id')}/{invoice_id}-{unique_tag}{ext}"
                 content = file.read()
                 db.storage.from_(payment_bucket).upload(
                     storage_path,
                     content,
                     {"content-type": file.mimetype or "image/jpeg", "upsert": "true"},
                 )
+
+                try:
+                    db.table("invoice_payments").insert(
+                        {
+                            "invoice_id": invoice_id,
+                            "tenant_id": user.get("tenant_id"),
+                            "amount": pay_amount,
+                            "proof_path": storage_path,
+                            "status": "pending",
+                        }
+                    ).execute()
+                except Exception:
+                    pass
+
+                new_paid = prev_paid + pay_amount
+                new_status = "pending" if (total_bill > 0 and new_paid >= total_bill) else "partial"
                 db.table("invoices").update(
-                    {"proof_path": storage_path, "status": "pending"}
+                    {
+                        "proof_path": storage_path,
+                        "paid_amount": new_paid,
+                        "status": new_status,
+                    }
                 ).eq("id", invoice_id).execute()
-                flash("Bukti pembayaran berhasil diunggah.", "success")
+
+                if new_status == "pending":
+                    flash(
+                        f"Bukti transfer Rp {pay_amount:,.0f} diunggah (tagihan terpenuhi, menunggu verifikasi pemilik).",
+                        "success",
+                    )
+                else:
+                    sisa_baru = max(total_bill - new_paid, 0)
+                    flash(
+                        f"Cicilan Rp {pay_amount:,.0f} diunggah. Sisa tagihan: Rp {sisa_baru:,.0f}.",
+                        "success",
+                    )
             except Exception as exc:
                 flash(f"Gagal unggah bukti: {exc}", "error")
             return redirect(url_for("tenant_payments"))
@@ -1110,6 +1229,11 @@ def _create_app() -> Flask:
             if tenancy
             else []
         )
+        for inv in invoices:
+            total_bill = float(inv.get("amount") or 0)
+            paid_amt = float(inv.get("paid_amount") or 0)
+            inv["paid_amount"] = paid_amt
+            inv["remaining_amount"] = max(total_bill - paid_amt, 0)
         return render_template("payments.html", invoices=invoices, tenancy=tenancy)
 
     return app

@@ -1,72 +1,196 @@
 {% extends "base.html" %}
-{% set role = session.get('user', {}).get('role') %}
-{% block title %}Pembayaran & Bukti{% endblock %}
+{% block title %}Pembayaran &amp; Cicilan Kost{% endblock %}
 {% block content %}
-  {% if role == 'tenant' %}
-    <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-4">
-      <h1 class="font-semibold text-lg">Upload Bukti Pembayaran</h1>
-      <form method="POST" enctype="multipart/form-data" class="space-y-3">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {% if invoices %}
-          <select name="invoice_id" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-            <option value="">Tagihan baru / pembayaran langsung</option>
-            {% for inv in invoices %}
-              <option value="{{ inv.id }}">
-                {{ inv.due_date }} — Rp {{ "{:,.0f}".format(inv.amount or 0).replace(",", ".") }} ({{ inv.status }})
-              </option>
-            {% endfor %}
-          </select>
+  {% set role = session.get('user', {}).get('role') %}
+
+  <div class="space-y-5">
+    {% if role == 'tenant' %}
+      <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-4 max-w-2xl">
+        <div>
+          <h1 class="font-semibold text-lg text-slate-900">Pembayaran &amp; Cicilan Tagihan</h1>
+          <p class="text-xs text-slate-500">
+            Bisa bayar lunas atau nyicil. Masukkan nominal sesuai bukti transfer lalu unggah fotonya.
+          </p>
+        </div>
+
+        {% set unpaid_invoices = invoices | selectattr('status', 'ne', 'paid') | list %}
+        {% if unpaid_invoices %}
+          <form method="POST"
+                action="{{ url_for('tenant_payments') }}"
+                enctype="multipart/form-data"
+                class="space-y-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Pilih Tagihan</label>
+              <select name="invoice_id" id="invoice-select" required
+                      class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs">
+                {% for inv in unpaid_invoices %}
+                  {% set total_amt = (inv.amount or 0)|float %}
+                  {% set paid_amt = (inv.paid_amount or 0)|float %}
+                  {% set rem_amt = (total_amt - paid_amt) if (total_amt - paid_amt) > 0 else 0 %}
+                  <option value="{{ inv.id }}" data-remaining="{{ rem_amt|int }}">
+                    Jatuh tempo {{ inv.due_date or '-' }} · Total Rp {{ "{:,.0f}".format(total_amt) }}
+                    · Terbayar Rp {{ "{:,.0f}".format(paid_amt) }}
+                    · Sisa Rp {{ "{:,.0f}".format(rem_amt) }}
+                  </option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">
+                Nominal Dibayar / Cicilan (Rp) — Sesuai Bukti Transfer
+              </label>
+              <input type="number" name="amount" id="payment-amount" min="1000" step="1000" required
+                     placeholder="Contoh: 500000"
+                     class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+              <p class="text-[11px] text-slate-500 mt-1">
+                Otomatis terisi sisa tagihan; ubah jika kamu membayar cicilan sebagian.
+              </p>
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Bukti Transfer (JPG/PNG/WEBP)</label>
+              <input type="file" name="proof" accept="image/jpeg,image/png,image/webp" required
+                     class="block w-full rounded-xl border border-slate-300 bg-white text-xs text-slate-600 file:mr-3 file:border-0 file:bg-sky-50 file:px-3 file:py-2 file:text-xs file:font-medium file:text-sky-700 hover:file:bg-sky-100">
+            </div>
+
+            <button type="submit"
+                    class="rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 text-xs font-semibold">
+              Kirim Bukti &amp; Catat Pembayaran
+            </button>
+          </form>
+        {% else %}
+          <div class="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 text-xs">
+            Semua tagihan kamu sudah lunas.
+          </div>
         {% endif %}
-        <input type="number" name="amount" placeholder="Nominal transfer (jika tagihan baru)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <input type="file" name="proof" accept="image/png,image/jpeg,image/webp" required class="w-full text-sm">
-        <button type="submit" class="bg-sky-600 hover:bg-sky-700 text-white rounded-xl px-4 py-2 text-sm font-medium">
-          Kirim Bukti Screenshot
-        </button>
-      </form>
-    </div>
-  {% else %}
-    <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm overflow-x-auto">
-      <h1 class="font-semibold text-lg mb-3">Tagihan & Verifikasi Bukti</h1>
-      <table class="w-full text-sm text-left">
-        <thead class="text-xs text-slate-500 border-b">
-          <tr>
-            <th class="py-2 pr-3">Penghuni</th>
-            <th class="py-2 pr-3">Kamar</th>
-            <th class="py-2 pr-3">Nominal</th>
-            <th class="py-2 pr-3">Status</th>
-            <th class="py-2 pr-3">Bukti</th>
-            <th class="py-2">Aksi</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y">
-          {% for inv in invoices %}
-          <tr>
-            <td class="py-2.5 pr-3">{{ ((inv.tenancies or {}).get('tenants') or {}).get('full_name', '-') }}</td>
-            <td class="py-2.5 pr-3">{{ ((inv.tenancies or {}).get('rooms') or {}).get('name', '-') }}</td>
-            <td class="py-2.5 pr-3">Rp {{ "{:,.0f}".format(inv.amount or 0).replace(",", ".") }}</td>
-            <td class="py-2.5 pr-3 capitalize">{{ inv.status }}</td>
-            <td class="py-2.5 pr-3">
-              {% if inv.proof_url %}
-                <a href="{{ inv.proof_url }}" target="_blank" rel="noopener" class="text-sky-700 underline text-xs">Lihat Screenshot</a>
-              {% else %}
-                <span class="text-xs text-slate-400">-</span>
+      </div>
+    {% endif %}
+
+    <div class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
+      <h2 class="font-semibold text-base text-slate-900">
+        {% if role == 'owner' %}Daftar Tagihan &amp; Verifikasi Cicilan{% else %}Riwayat Tagihan &amp; Cicilan{% endif %}
+      </h2>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-slate-200 text-xs text-slate-500">
+              {% if role == 'owner' %}
+                <th class="py-2.5 pr-3">Penghuni &amp; Kamar</th>
               {% endif %}
-            </td>
-            <td class="py-2.5 flex items-center gap-2">
-              {% if inv.status != 'paid' %}
-                <form method="POST" action="{{ url_for('verify_invoice', invoice_id=inv.id) }}">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-xs">Verifikasi</button>
-                </form>
+              <th class="py-2.5 pr-3">Jatuh Tempo</th>
+              <th class="py-2.5 pr-3">Total</th>
+              <th class="py-2.5 pr-3">Terbayar</th>
+              <th class="py-2.5 pr-3">Sisa</th>
+              <th class="py-2.5 pr-3">Status</th>
+              {% if role == 'owner' %}
+                <th class="py-2.5 pr-3">Bukti</th>
+                <th class="py-2.5">Aksi</th>
               {% endif %}
-              <a href="{{ inv.wa_link }}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg border text-xs">WA</a>
-            </td>
-          </tr>
-          {% else %}
-          <tr><td colspan="6" class="py-4 text-center text-slate-400">Belum ada tagihan.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for inv in invoices %}
+              {% set total_amt = (inv.amount or 0)|float %}
+              {% set paid_amt = (inv.paid_amount or 0)|float %}
+              {% set rem_amt = (total_amt - paid_amt) if (total_amt - paid_amt) > 0 else 0 %}
+              {% set t = inv.tenancies or {} %}
+              {% set tenant = t.get('tenants') or {} %}
+              {% set room = t.get('rooms') or {} %}
+              <tr>
+                {% if role == 'owner' %}
+                  <td class="py-2.5 pr-3 text-xs">
+                    <div class="font-medium text-slate-900">{{ tenant.get('full_name') or '-' }}</div>
+                    <div class="text-slate-500">Kamar {{ room.get('name') or '-' }}</div>
+                  </td>
+                {% endif %}
+                <td class="py-2.5 pr-3 text-xs">{{ inv.due_date or '-' }}</td>
+                <td class="py-2.5 pr-3 text-xs">Rp {{ "{:,.0f}".format(total_amt) }}</td>
+                <td class="py-2.5 pr-3 text-xs text-emerald-700 font-medium">Rp {{ "{:,.0f}".format(paid_amt) }}</td>
+                <td class="py-2.5 pr-3 text-xs text-amber-700 font-medium">Rp {{ "{:,.0f}".format(rem_amt) }}</td>
+                <td class="py-2.5 pr-3 text-xs">
+                  {% if inv.status == 'paid' %}
+                    <span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 font-medium">Lunas</span>
+                  {% elif inv.status == 'partial' %}
+                    <span class="px-2 py-0.5 rounded-lg bg-sky-100 text-sky-800 font-medium">Cicilan</span>
+                  {% elif inv.status == 'pending' %}
+                    <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-800 font-medium">Menunggu Cek</span>
+                  {% else %}
+                    <span class="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-800 font-medium">Belum Bayar</span>
+                  {% endif %}
+                </td>
+                {% if role == 'owner' %}
+                  <td class="py-2.5 pr-3 text-xs">
+                    {% if inv.proof_url %}
+                      <a href="{{ inv.proof_url }}" target="_blank" rel="noopener"
+                         class="text-sky-600 hover:underline font-medium">Lihat Bukti</a>
+                    {% else %}
+                      <span class="text-slate-400">-</span>
+                    {% endif %}
+                  </td>
+                  <td class="py-2.5 text-xs">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      {% if inv.status != 'paid' %}
+                        <form method="POST" action="{{ url_for('verify_invoice', invoice_id=inv.id) }}">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <input type="hidden" name="mode" value="full">
+                          <button type="submit"
+                                  class="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 font-medium">
+                            Verifikasi Lunas
+                          </button>
+                        </form>
+                        {% if inv.status == 'pending' and rem_amt > 0 %}
+                          <form method="POST" action="{{ url_for('verify_invoice', invoice_id=inv.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="mode" value="partial">
+                            <button type="submit"
+                                    class="rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-800 px-2.5 py-1 font-medium">
+                              Catat Cicilan
+                            </button>
+                          </form>
+                        {% endif %}
+                      {% endif %}
+                      {% if inv.wa_link %}
+                        <a href="{{ inv.wa_link }}" target="_blank" rel="noopener"
+                           class="rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 px-2 py-1 font-medium">
+                          WA
+                        </a>
+                      {% endif %}
+                    </div>
+                  </td>
+                {% endif %}
+              </tr>
+            {% else %}
+              <tr>
+                <td colspan="{% if role == 'owner' %}8{% else %}6{% endif %}" class="py-6 text-center text-xs text-slate-500">
+                  Belum ada data tagihan.
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
+  </div>
+
+  {% if role == 'tenant' %}
+    <script>
+      (function () {
+        const sel = document.getElementById('invoice-select');
+        const amt = document.getElementById('payment-amount');
+        if (!sel || !amt) return;
+        const syncRemaining = () => {
+          const opt = sel.options[sel.selectedIndex];
+          if (!opt) return;
+          const rem = opt.getAttribute('data-remaining');
+          if (rem && Number(rem) > 0) amt.value = rem;
+        };
+        sel.addEventListener('change', syncRemaining);
+        syncRemaining();
+      })();
+    </script>
   {% endif %}
 {% endblock %}
