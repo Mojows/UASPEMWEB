@@ -77,13 +77,27 @@
         {% for r in rooms %}
           {% set raw_notes = (r.notes or '').replace(';', ',') %}
           {% set room_facilities = raw_notes.split(',') if raw_notes else [] %}
+          {% set cover_url = (r.photos[0].photo_url if r.photos else r.photo_url) %}
           <div class="border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between bg-white">
             <div class="space-y-3">
-              {% if r.photo_url %}
-                <img src="{{ r.photo_url }}" alt="Foto {{ r.name }}" class="w-full h-44 object-cover bg-slate-100">
+              {% if cover_url %}
+                <img id="cover-{{ r.id }}" src="{{ cover_url }}" alt="Foto {{ r.name }}"
+                     class="w-full h-44 object-cover bg-slate-100">
               {% else %}
                 <div class="w-full h-44 bg-slate-100 flex items-center justify-center text-xs text-slate-400">
                   Foto kamar belum diunggah
+                </div>
+              {% endif %}
+
+              {% if r.photos and r.photos|length > 1 %}
+                <div class="px-4 flex gap-1.5 overflow-x-auto">
+                  {% for p in r.photos %}
+                    <button type="button"
+                            onclick="document.getElementById('cover-{{ r.id }}').src='{{ p.photo_url }}'"
+                            class="shrink-0 rounded-md overflow-hidden border border-slate-200 hover:border-sky-500">
+                      <img src="{{ p.photo_url }}" alt="Thumbnail {{ r.name }}" class="w-12 h-9 object-cover">
+                    </button>
+                  {% endfor %}
                 </div>
               {% endif %}
 

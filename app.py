@@ -24,12 +24,15 @@ from flask_wtf.csrf import CSRFProtect
 from supabase import Client, create_client
 
 from services.kost_service import (
+    MAX_ROOM_PHOTOS_PER_REQUEST,
     build_wa_link,
     delete_auth_user_safe,
     delete_room_photo_safe,
     fetch_kost_profile,
     fetch_owner_phone,
+    fetch_room_photos_map,
     generate_readable_password,
+    sync_room_cover_photo,
     sync_room_status_from_tenancies,
     upload_room_photo,
 )
@@ -43,7 +46,7 @@ def _create_app() -> Flask:
     secret_key = os.getenv("FLASK_SECRET_KEY") or os.getenv("SECRET_KEY") or secrets.token_hex(32)
     app.config["SECRET_KEY"] = secret_key
     app.config["WTF_CSRF_TIME_LIMIT"] = 3600
-    app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
+    app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     if os.getenv("FLASK_ENV") == "production" or os.getenv("VERCEL") == "1":
@@ -114,6 +117,19 @@ def _create_app() -> Flask:
             return {"open_complaints_count": len(complaints), "due_count": len(invoices)}
         except Exception:
             return {"open_complaints_count": 0, "due_count": 0}
+
+    def attach_room_photos(db: Client, rooms: list[dict]) -> list[dict]:
+        room_ids = [r["id"] for r in rooms if r.get("id")]
+        photos_map = fetch_room_photos_map(db, room_ids)
+        for r in rooms:
+            rid = r.get("id")
+            items = photos_map.get(rid, [])
+            if not items and r.get("photo_url"):
+                items = [{"id": None, "room_id": rid, "photo_url": r["photo_url"], "caption": None}]
+            r["photos"] = items
+            if not r.get("photo_url") and items:
+                r["photo_url"] = items[0].get("photo_url")
+        return rooms
 
     def hydrate_tenancies(db: Client, tenancies: list[dict]) -> list[dict]:
         tenant_ids = [t["tenant_id"] for t in tenancies if t.get("tenant_id")]
@@ -210,7 +226,7 @@ def _create_app() -> Flask:
         db = get_admin_client()
         profile = fetch_kost_profile(db)
         owner_wa = fetch_owner_phone(db, owner_wa_default)
-        rooms = db.table("rooms").select("*").order("name").execute().data or []
+        rooms = attach_room_photos(db, db.table("rooms").select("*").order("name").execute().data or [])
         active_tenancies = (
             db.table("tenancies").select("room_id").eq("status", "active").execute().data or []
         )
@@ -229,8 +245,9 @@ def _create_app() -> Flask:
                 f"({r.get('category')}, Rp {float(r.get('price') or 0):,.0f}/bln)."
             )
             r["wa_booking_link"] = build_wa_link(owner_wa, msg, owner_wa_default)
-            if r.get("photo_url"):
-                gallery.append({"name": r.get("name"), "url": r.get("photo_url"), "notes": r.get("notes")})
+            for p in r.get("photos") or []:
+                if p.get("photo_url"):
+                    gallery.append({"name": r.get("name"), "url": p["photo_url"], "notes": r.get("notes")})
 
         return render_template(
             "landing.html",
@@ -404,14 +421,54 @@ def _create_app() -> Flask:
 
             if action == "remove_photo":
                 room_id = (request.form.get("room_id") or "").strip()
+                photo_id = (request.form.get("photo_id") or "").strip()
+                photo_url_form = (request.form.get("photo_url") or "").strip()
                 if not room_id:
                     flash("ID kamar tidak ditemukan.", "error")
                     return redirect(url_for("owner_rooms"))
                 try:
-                    rows = db.table("rooms").select("photo_url").eq("id", room_id).limit(1).execute().data or []
-                    old_photo = rows[0].get("photo_url") if rows else None
-                    delete_room_photo_safe(db, room_photo_bucket, old_photo)
-                    db.table("rooms").update({"photo_url": None}).eq("id", room_id).execute()
+                    target_url = photo_url_form
+                    if photo_id:
+                        p_rows = (
+                            db.table("room_photos")
+                            .select("photo_url")
+                            .eq("id", photo_id)
+                            .eq("room_id", room_id)
+                            .limit(1)
+                            .execute()
+                            .data
+                            or []
+                        )
+                        if p_rows:
+                            target_url = p_rows[0].get("photo_url") or target_url
+                        db.table("room_photos").delete().eq("id", photo_id).eq("room_id", room_id).execute()
+                    elif target_url:
+                        db.table("room_photos").delete().eq("room_id", room_id).eq("photo_url", target_url).execute()
+
+                    delete_room_photo_safe(db, room_photo_bucket, target_url)
+
+                    remaining = (
+                        db.table("room_photos")
+                        .select("photo_url")
+                        .eq("room_id", room_id)
+                        .order("sort_order")
+                        .order("created_at")
+                        .limit(1)
+                        .execute()
+                        .data
+                        or []
+                    )
+                    if remaining:
+                        db.table("rooms").update({"photo_url": remaining[0].get("photo_url")}).eq("id", room_id).execute()
+                    else:
+                        r_rows = db.table("rooms").select("photo_url").eq("id", room_id).limit(1).execute().data or []
+                        old_cover = r_rows[0].get("photo_url") if r_rows else None
+                        if old_cover and old_cover == target_url:
+                            db.table("rooms").update({"photo_url": None}).eq("id", room_id).execute()
+                        elif not photo_id:
+                            delete_room_photo_safe(db, room_photo_bucket, old_cover)
+                            db.table("rooms").update({"photo_url": None}).eq("id", room_id).execute()
+
                     flash("Foto kamar dihapus.", "success")
                 except Exception as exc:
                     flash(f"Gagal menghapus foto: {exc}", "error")
@@ -439,9 +496,17 @@ def _create_app() -> Flask:
                         )
                         return redirect(url_for("owner_rooms"))
 
-                    rows = db.table("rooms").select("photo_url").eq("id", room_id).limit(1).execute().data or []
-                    old_photo = rows[0].get("photo_url") if rows else None
-                    delete_room_photo_safe(db, room_photo_bucket, old_photo)
+                    urls_to_delete = set()
+                    r_rows = db.table("rooms").select("photo_url").eq("id", room_id).limit(1).execute().data or []
+                    if r_rows and r_rows[0].get("photo_url"):
+                        urls_to_delete.add(r_rows[0]["photo_url"])
+                    p_rows = db.table("room_photos").select("photo_url").eq("room_id", room_id).execute().data or []
+                    for p in p_rows:
+                        if p.get("photo_url"):
+                            urls_to_delete.add(p["photo_url"])
+                    for u in urls_to_delete:
+                        delete_room_photo_safe(db, room_photo_bucket, u)
+
                     db.table("rooms").delete().eq("id", room_id).execute()
                     flash("Kamar berhasil dihapus.", "success")
                 except Exception as exc:
@@ -457,12 +522,24 @@ def _create_app() -> Flask:
             if status not in ("available", "occupied", "maintenance"):
                 status = "available"
             try:
-                price = float(request.form.get("price") or 0)
+                price_raw = (request.form.get("price") or "0").replace(",", ".").strip()
+                price = float(price_raw)
                 if price < 0:
                     raise ValueError()
             except ValueError:
                 flash("Harga kamar tidak valid.", "error")
                 return redirect(url_for("owner_rooms"))
+
+            photo_files = [f for f in request.files.getlist("photos") if f and f.filename]
+            if not photo_files:
+                single = request.files.get("photo")
+                if single and single.filename:
+                    photo_files = [single]
+
+            if len(photo_files) > MAX_ROOM_PHOTOS_PER_REQUEST:
+                flash(f"Maksimal {MAX_ROOM_PHOTOS_PER_REQUEST} foto per sekali unggah.", "error")
+                return redirect(url_for("owner_rooms"))
+
             try:
                 payload = {
                     "name": name,
@@ -471,20 +548,32 @@ def _create_app() -> Flask:
                     "status": status,
                     "notes": notes or None,
                 }
-                photo_file = request.files.get("photo")
                 if action == "create":
                     if not name:
                         flash("Nama kamar wajib diisi.", "error")
                         return redirect(url_for("owner_rooms"))
-                    photo_url = upload_room_photo(
-                        db, room_photo_bucket, name.lower().replace(" ", "-"), photo_file
-                    )
-                    if photo_url:
-                        payload["photo_url"] = photo_url
-                    db.table("rooms").insert(payload).execute()
+
+                    uploaded_urls = []
+                    room_key = name.lower().replace(" ", "-")
+                    for pf in photo_files:
+                        url = upload_room_photo(db, room_photo_bucket, room_key, pf)
+                        if url:
+                            uploaded_urls.append(url)
+                    if uploaded_urls:
+                        payload["photo_url"] = uploaded_urls[0]
+
+                    inserted = db.table("rooms").insert(payload).execute().data or []
+                    if inserted and uploaded_urls:
+                        new_room_id = inserted[0]["id"]
+                        rows_to_insert = [
+                            {"room_id": new_room_id, "photo_url": u, "sort_order": idx}
+                            for idx, u in enumerate(uploaded_urls)
+                        ]
+                        db.table("room_photos").insert(rows_to_insert).execute()
                     flash("Kamar baru berhasil ditambahkan.", "success")
+
                 elif action == "update":
-                    room_id = request.form.get("room_id")
+                    room_id = (request.form.get("room_id") or "").strip()
                     if not room_id:
                         flash("ID kamar tidak ditemukan.", "error")
                         return redirect(url_for("owner_rooms"))
@@ -505,22 +594,34 @@ def _create_app() -> Flask:
                         )
                         return redirect(url_for("owner_rooms"))
 
-                    rows = db.table("rooms").select("photo_url").eq("id", room_id).limit(1).execute().data or []
-                    old_photo = rows[0].get("photo_url") if rows else None
-
-                    photo_url = upload_room_photo(db, room_photo_bucket, str(room_id), photo_file)
-                    if photo_url:
-                        delete_room_photo_safe(db, room_photo_bucket, old_photo)
-                        payload["photo_url"] = photo_url
-
                     db.table("rooms").update(payload).eq("id", room_id).execute()
+
+                    if photo_files:
+                        existing_count = len(
+                            db.table("room_photos").select("id").eq("room_id", room_id).execute().data or []
+                        )
+                        rows_to_insert = []
+                        for idx, pf in enumerate(photo_files):
+                            url = upload_room_photo(db, room_photo_bucket, str(room_id), pf)
+                            if url:
+                                rows_to_insert.append(
+                                    {
+                                        "room_id": room_id,
+                                        "photo_url": url,
+                                        "sort_order": existing_count + idx,
+                                    }
+                                )
+                        if rows_to_insert:
+                            db.table("room_photos").insert(rows_to_insert).execute()
+                            sync_room_cover_photo(db, room_id)
+
                     sync_room_status_from_tenancies(db, room_id)
-                    flash("Data kamar berhasil diperbarui.", "success")
+                    flash("Data & foto kamar berhasil diperbarui.", "success")
             except Exception as exc:
                 flash(f"Gagal menyimpan kamar: {exc}", "error")
             return redirect(url_for("owner_rooms"))
 
-        rooms = db.table("rooms").select("*").order("name").execute().data or []
+        rooms = attach_room_photos(db, db.table("rooms").select("*").order("name").execute().data or [])
         active_tenancies = hydrate_tenancies(
             db, db.table("tenancies").select("*").eq("status", "active").execute().data or []
         )
@@ -918,7 +1019,7 @@ def _create_app() -> Flask:
     def tenant_rooms():
         db = get_admin_client()
         owner_wa = fetch_owner_phone(db, owner_wa_default)
-        rooms = db.table("rooms").select("*").order("name").execute().data or []
+        rooms = attach_room_photos(db, db.table("rooms").select("*").order("name").execute().data or [])
         for r in rooms:
             msg = (
                 f"Halo Pemilik, saya tertarik menyewa kamar {r.get('name')} "

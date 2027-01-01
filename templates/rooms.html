@@ -7,7 +7,7 @@
         <div>
           <h1 class="font-semibold text-lg text-slate-900">Kelola Kamar &amp; Fasilitas Kost</h1>
           <p class="text-xs text-slate-500">
-            Kamar dengan penghuni aktif tidak bisa diubah menjadi kosong atau dihapus. Foto dan fasilitas otomatis tampil di landing page.
+            Kamar dengan penghuni aktif tidak bisa diubah menjadi kosong atau dihapus. Bisa upload banyak foto per kamar.
           </p>
         </div>
         <a href="{{ url_for('owner_checkin') }}"
@@ -29,7 +29,7 @@
               </p>
             </div>
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">
-              Format: JPG, PNG, WEBP · Maks 5 MB
+              JPG, PNG, WEBP · Maks 5 MB/foto · Maks 6 foto
             </span>
           </div>
 
@@ -66,7 +66,7 @@
           </div>
 
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-            <div class="lg:col-span-6">
+            <div class="lg:col-span-5">
               <label class="block text-[11px] font-medium text-slate-600 mb-1">
                 Fasilitas &amp; Kondisi Kamar
               </label>
@@ -75,21 +75,17 @@
                      class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:border-sky-600">
             </div>
 
-            <div class="lg:col-span-4">
+            <div class="lg:col-span-5">
               <label class="block text-[11px] font-medium text-slate-600 mb-1">
-                Foto Kamar &amp; Fasilitas (Opsional)
+                Foto Kamar &amp; Fasilitas (Bisa Pilih Banyak)
               </label>
-              <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"
+              <input type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple
                      data-photo-input data-preview-target="create-photo-preview"
                      class="block w-full rounded-lg border border-slate-300 bg-white text-xs text-slate-600 file:mr-3 file:border-0 file:bg-sky-50 file:px-3 file:py-2 file:text-xs file:font-medium file:text-sky-700 hover:file:bg-sky-100">
-              <p class="text-[11px] text-slate-500 mt-1">
-                Gunakan foto terang agar kondisi kamar &amp; KM terlihat jelas.
-              </p>
+              <div id="create-photo-preview" class="mt-2 flex flex-wrap gap-1.5"></div>
             </div>
 
-            <div class="lg:col-span-2 flex flex-col justify-end h-full gap-2">
-              <img id="create-photo-preview" alt="Preview foto kamar baru"
-                   class="hidden w-full h-16 object-cover rounded-lg border border-slate-200 bg-white">
+            <div class="lg:col-span-2 flex flex-col justify-end h-full">
               <button type="submit"
                       class="w-full rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 text-xs font-medium">
                 + Tambah Kamar
@@ -106,8 +102,8 @@
               <th class="py-2.5 pr-3">Kamar</th>
               <th class="py-2.5 pr-3">Kategori &amp; Harga</th>
               <th class="py-2.5 pr-3">Status</th>
-              <th class="py-2.5 pr-3">Foto &amp; Fasilitas Saat Ini</th>
-              <th class="py-2.5">Edit Data, Foto &amp; Hapus</th>
+              <th class="py-2.5 pr-3">Galeri &amp; Fasilitas Saat Ini</th>
+              <th class="py-2.5">Edit Data, Tambah Foto &amp; Hapus</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
@@ -134,22 +130,30 @@
                     <span class="inline-block rounded-lg bg-emerald-100 text-emerald-800 px-2 py-1 font-medium">Kosong</span>
                   {% endif %}
                 </td>
-                <td class="py-3 pr-3 text-xs text-slate-600 space-y-1.5 min-w-[180px]">
-                  {% if r.photo_url %}
-                    <img src="{{ r.photo_url }}" alt="Foto {{ r.name }}"
-                         class="w-28 h-20 object-cover rounded-lg border border-slate-200 bg-slate-100">
-                    {% if session.get('user', {}).get('role') == 'owner' %}
-                      <form method="POST" action="{{ url_for('owner_rooms') }}"
-                            onsubmit="return confirm('Hapus foto kamar {{ r.name }}?');">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <input type="hidden" name="action" value="remove_photo">
-                        <input type="hidden" name="room_id" value="{{ r.id }}">
-                        <button type="submit"
-                                class="text-[11px] font-medium text-rose-600 hover:underline">
-                          Hapus Foto
-                        </button>
-                      </form>
-                    {% endif %}
+                <td class="py-3 pr-3 text-xs text-slate-600 space-y-2 min-w-[230px]">
+                  {% if r.photos %}
+                    <div class="grid grid-cols-2 gap-1.5">
+                      {% for p in r.photos %}
+                        <div class="space-y-1">
+                          <img src="{{ p.photo_url }}" alt="Foto {{ r.name }}"
+                               class="w-full h-20 object-cover rounded-lg border border-slate-200 bg-slate-100">
+                          {% if session.get('user', {}).get('role') == 'owner' %}
+                            <form method="POST" action="{{ url_for('owner_rooms') }}"
+                                  onsubmit="return confirm('Hapus foto ini dari kamar {{ r.name }}?');">
+                              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                              <input type="hidden" name="action" value="remove_photo">
+                              <input type="hidden" name="room_id" value="{{ r.id }}">
+                              {% if p.id %}<input type="hidden" name="photo_id" value="{{ p.id }}">{% endif %}
+                              <input type="hidden" name="photo_url" value="{{ p.photo_url }}">
+                              <button type="submit"
+                                      class="text-[11px] font-medium text-rose-600 hover:underline">
+                                Hapus Foto
+                              </button>
+                            </form>
+                          {% endif %}
+                        </div>
+                      {% endfor %}
+                    </div>
                   {% else %}
                     <div class="w-28 h-20 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-[11px] text-slate-400 text-center px-2">
                       Belum ada foto
@@ -168,7 +172,7 @@
                         <div class="flex flex-wrap items-center gap-1.5">
                           <input type="text" name="name" value="{{ r.name }}" required
                                  class="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
-                          <input type="number" name="price" value="{{ r.price or 0 }}" min="0" step="1000" required
+                          <input type="number" name="price" value="{{ (r.price or 0)|int }}" min="0" step="1000" required
                                  class="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
                           <select name="category"
                                   class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:border-sky-600">
@@ -196,21 +200,20 @@
                                class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-sky-600">
 
                         <div class="flex flex-wrap items-center gap-2">
-                          <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"
+                          <input type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple
                                  data-photo-input data-preview-target="preview-{{ r.id }}"
                                  class="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white text-[11px] text-slate-600 file:mr-2 file:border-0 file:bg-slate-100 file:px-2.5 file:py-1.5 file:text-[11px] file:font-medium file:text-slate-700 hover:file:bg-slate-200">
-                          <img id="preview-{{ r.id }}" alt="Preview baru {{ r.name }}"
-                               class="hidden w-12 h-9 object-cover rounded border border-slate-200">
                           <button type="submit"
                                   class="rounded-lg bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 text-xs font-medium">
                             Simpan
                           </button>
                         </div>
+                        <div id="preview-{{ r.id }}" class="flex flex-wrap gap-1.5"></div>
                       </form>
 
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
                         <p class="text-[11px] text-slate-500">
-                          Kosongkan file jika tidak ingin mengganti foto.
+                          Foto baru akan ditambahkan ke galeri kamar (maks 6/upload).
                         </p>
                         <form method="POST" action="{{ url_for('owner_rooms') }}"
                               onsubmit="return confirm('Hapus kamar {{ r.name }} secara permanen?');">
@@ -256,20 +259,21 @@
     document.querySelectorAll('input[type="file"][data-photo-input]').forEach((input) => {
       input.addEventListener('change', () => {
         const targetId = input.getAttribute('data-preview-target');
-        const preview = targetId ? document.getElementById(targetId) : null;
-        const file = input.files && input.files[0];
-        if (!preview) return;
-        if (!file) {
-          preview.src = '';
-          preview.classList.add('hidden');
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          preview.src = e.target.result;
-          preview.classList.remove('hidden');
-        };
-        reader.readAsDataURL(file);
+        const container = targetId ? document.getElementById(targetId) : null;
+        if (!container) return;
+        container.innerHTML = '';
+        const files = Array.from(input.files || []);
+        files.forEach((file) => {
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            const img = document.createElement('img');
+            img.src = e.target.result;
+            img.alt = file.name;
+            img.className = 'w-14 h-11 object-cover rounded border border-slate-200 bg-white';
+            container.appendChild(img);
+          };
+          reader.readAsDataURL(file);
+        });
       });
     });
   </script>

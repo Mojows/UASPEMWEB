@@ -7,6 +7,7 @@ from urllib.parse import quote
 from supabase import Client
 
 MAX_ROOM_PHOTO_BYTES = 5 * 1024 * 1024
+MAX_ROOM_PHOTOS_PER_REQUEST = 6
 ALLOWED_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
@@ -146,8 +147,10 @@ def upload_room_photo(
     )
     public = db.storage.from_(bucket).get_public_url(path)
     if isinstance(public, dict):
-        return public.get("publicUrl") or public.get("public_url")
-    return str(public) if public else None
+        url = public.get("publicUrl") or public.get("public_url")
+    else:
+        url = getattr(public, "public_url", None) or getattr(public, "publicUrl", None) or str(public or "")
+    return url.strip() or None
 
 
 def _extract_storage_path(public_url: str | None, bucket: str) -> str | None:
@@ -167,3 +170,48 @@ def delete_room_photo_safe(db: Client, bucket: str, photo_url: str | None) -> No
         db.storage.from_(bucket).remove([path])
     except Exception:
         pass
+
+
+def fetch_room_photos_map(db: Client, room_ids: list[str]) -> dict[str, list[dict]]:
+    if not room_ids:
+        return {}
+    try:
+        rows = (
+            db.table("room_photos")
+            .select("id, room_id, photo_url, caption, sort_order, created_at")
+            .in_("room_id", room_ids)
+            .order("sort_order")
+            .order("created_at")
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        return {rid: [] for rid in room_ids}
+
+    grouped: dict[str, list[dict]] = {rid: [] for rid in room_ids}
+    for row in rows:
+        rid = row.get("room_id")
+        if rid in grouped:
+            grouped[rid].append(row)
+    return grouped
+
+
+def sync_room_cover_photo(db: Client, room_id: str) -> str | None:
+    try:
+        rows = (
+            db.table("room_photos")
+            .select("photo_url")
+            .eq("room_id", room_id)
+            .order("sort_order")
+            .order("created_at")
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        cover_url = rows[0].get("photo_url") if rows else None
+        db.table("rooms").update({"photo_url": cover_url}).eq("id", room_id).execute()
+        return cover_url
+    except Exception:
+        return None
