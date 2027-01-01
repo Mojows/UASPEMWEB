@@ -4,6 +4,7 @@
   {% set role = session.get('user', {}).get('role') %}
 
   {% if role == 'owner' %}
+    {% set raw_facilities = (profile.facilities if profile and profile.facilities else []) %}
     <div class="space-y-5">
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="bg-white border border-sky-100 rounded-2xl p-4 shadow-sm">
@@ -87,32 +88,107 @@
         </div>
       </div>
 
+      {# Profil & Fasilitas Bersama (elemen landing page) #}
       <section class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 class="font-semibold text-base text-slate-900">Preview Landing Page (Real-time)</h2>
-            <p class="text-xs text-slate-500">
-              Tampilan publik yang dilihat calon penghuni setelah kamu mengubah kamar, harga, atau foto.
-            </p>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          {% if profile and profile.address %}
+            <span class="px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 border border-sky-200 font-medium">
+              {{ profile.address }}
+            </span>
+          {% endif %}
+          <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+            Kondisi &amp; Stok Real-time
+          </span>
+        </div>
+        <div>
+          <h2 class="text-xl font-bold text-slate-900">{{ profile.name if profile else 'Kost Kita' }}</h2>
+          {% if profile and profile.tagline %}
+            <p class="text-sm text-slate-600 mt-1">{{ profile.tagline }}</p>
+          {% endif %}
+        </div>
+        {% if raw_facilities %}
+          <div class="flex flex-wrap gap-2 pt-1">
+            {% for f in raw_facilities %}
+              <span class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-medium">
+                {{ f }}
+              </span>
+            {% endfor %}
           </div>
-          <div class="flex items-center gap-2">
-            <button type="button"
-                    onclick="document.getElementById('landing-live-frame').contentWindow.location.reload()"
-                    class="rounded-xl border border-slate-300 hover:bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
-              Refresh Preview
-            </button>
-            <a href="{{ url_for('index') }}" target="_blank" rel="noopener"
-               class="rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 text-xs font-medium">
-              Buka Tab Baru
-            </a>
-          </div>
+        {% endif %}
+      </section>
+
+      {# Daftar Kamar, Fasilitas & Foto (elemen landing page, tanpa tombol login) #}
+      <section class="bg-white border border-sky-100 rounded-2xl p-5 shadow-sm space-y-4">
+        <div>
+          <h2 class="font-semibold text-base text-slate-900">Daftar Kamar, Fasilitas &amp; Foto</h2>
+          <p class="text-xs text-slate-500">Diperbarui langsung dari panel kelola kamar.</p>
         </div>
 
-        <div class="rounded-xl border border-slate-200 overflow-hidden bg-slate-100">
-          <iframe id="landing-live-frame"
-                  src="{{ url_for('index') }}"
-                  title="Preview Landing Page Kost"
-                  class="w-full h-[660px] bg-white"></iframe>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {% for r in rooms %}
+            {% set raw_notes = (r.notes or '').replace(';', ',') %}
+            {% set room_facilities = raw_notes.split(',') if raw_notes else [] %}
+            {% set cover_url = (r.photos[0].photo_url if r.photos else r.photo_url) %}
+            <div class="border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between bg-white">
+              <div class="space-y-3">
+                {% if cover_url %}
+                  <img id="dash-cover-{{ r.id }}" src="{{ cover_url }}" alt="Foto {{ r.name }}"
+                       class="w-full h-44 object-cover bg-slate-100">
+                {% else %}
+                  <div class="w-full h-44 bg-slate-100 flex items-center justify-center text-xs text-slate-400">
+                    Foto kamar belum diunggah
+                  </div>
+                {% endif %}
+
+                {% if r.photos and r.photos|length > 1 %}
+                  <div class="px-4 flex gap-1.5 overflow-x-auto">
+                    {% for p in r.photos %}
+                      <button type="button"
+                              onclick="document.getElementById('dash-cover-{{ r.id }}').src='{{ p.photo_url }}'"
+                              class="shrink-0 rounded-md overflow-hidden border border-slate-200 hover:border-sky-500">
+                        <img src="{{ p.photo_url }}" alt="Thumbnail {{ r.name }}" class="w-12 h-9 object-cover">
+                      </button>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+
+                <div class="px-4 pb-4 space-y-2.5">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 class="font-semibold text-slate-900">{{ r.name }}</h3>
+                      <p class="text-xs text-slate-500 capitalize">
+                        {{ r.category }} · Rp {{ "{:,.0f}".format(r.price or 0) }}/bln
+                      </p>
+                    </div>
+                    {% if r.is_available %}
+                      <span class="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-medium">Kosong</span>
+                    {% elif r.status == 'maintenance' %}
+                      <span class="px-2 py-1 rounded-lg bg-rose-100 text-rose-800 text-xs font-medium">Maintenance</span>
+                    {% else %}
+                      <span class="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 text-xs font-medium">Terisi</span>
+                    {% endif %}
+                  </div>
+
+                  {% if room_facilities %}
+                    <div class="flex flex-wrap gap-1.5">
+                      {% for item in room_facilities %}
+                        {% set label = item.strip() %}
+                        {% if label %}
+                          <span class="px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-100 text-[11px]">
+                            {{ label }}
+                          </span>
+                        {% endif %}
+                      {% endfor %}
+                    </div>
+                  {% else %}
+                    <p class="text-xs text-slate-500">Fasilitas standar kamar kost.</p>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+          {% else %}
+            <p class="text-xs text-slate-500 col-span-full">Belum ada data kamar.</p>
+          {% endfor %}
         </div>
       </section>
     </div>
