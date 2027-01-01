@@ -56,7 +56,7 @@ def _create_app() -> Flask:
     supabase_anon_key = (os.getenv("SUPABASE_ANON_KEY") or "").strip()
     supabase_service_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or supabase_anon_key).strip()
     payment_bucket = (os.getenv("SUPABASE_PAYMENT_BUCKET") or "payment-proofs").strip()
-    room_photo_bucket = (os.getenv("SUPABASE_ROOM_BUCKET") or payment_bucket).strip()
+    room_photo_bucket = (os.getenv("SUPABASE_ROOM_BUCKET") or "rooms").strip()
     owner_wa_default = re.sub(r"\D", "", os.getenv("OWNER_WA_NUMBER") or "6281234567890")
 
     def get_admin_client() -> Client:
